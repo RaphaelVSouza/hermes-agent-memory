@@ -9,12 +9,12 @@
 # `hermes memory setup` seeds ~/.hermes/config.yaml from these defaults; you can
 # also just copy-paste.
 
-# Activate the plugin (Hermes-level setting, not under plugins.lancedb):
+# Activate the plugin (Hermes-level setting, not under plugins.lancedb-memory):
 memory:
-  provider: lancedb
+  provider: lancedb-memory
 
 plugins:
-  lancedb:
+  lancedb-memory:
     embedding:
       # Embeddings go through an OpenAI-compatible client. The default below is
       # OpenAI, but you can point it at ANY OpenAI-compatible embeddings endpoint
@@ -31,6 +31,12 @@ plugins:
       api_key_env: OPENAI_API_KEY     # env var holding the API key (e.g. OPENROUTER_API_KEY when base_url is OpenRouter)
       dimensions: null                # optional output dims (matryoshka text-embedding-3-* models)
       max_batch: 100                  # max inputs per request; provider cap (Gemini 100, Cohere 96, OpenAI up to 2048)
+
+    redaction:
+      # Masks secrets (API keys, Bearer tokens, .env-style SECRET/TOKEN/PASSWORD/API_KEY
+      # pairs, PEM private keys) before text is stored or sent to the embedder/extractor.
+      enabled: true
+      extra_patterns: []              # extra regexes to mask, e.g. ["acme_[A-Za-z0-9]{24}"]
 
     retrieval:
       # mode: vector (default) or hybrid (per-call override via the recall tool's `mode`).

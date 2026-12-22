@@ -156,6 +156,8 @@ def test_reranker_cached_and_fetches_rerank_top_n(tmp_path, monkeypatch):
     rerank_seen = {"sizes": []}
 
     class StubReranker:
+        score = "relevance"  # read by LanceDB's query builder
+
         def __init__(self, *, model_name, column):
             construction_count["n"] += 1
             self.model_name = model_name
@@ -172,8 +174,12 @@ def test_reranker_cached_and_fetches_rerank_top_n(tmp_path, monkeypatch):
             return combined
 
         def rerank_vector(self, query, vector_results):
+            import pyarrow as pa
+
             rerank_seen["sizes"].append(len(vector_results))
-            return vector_results
+            return vector_results.append_column(
+                "_relevance_score", pa.array([1.0] * len(vector_results), pa.float32())
+            )
 
         def rerank_fts(self, query, fts_results):
             rerank_seen["sizes"].append(len(fts_results))
@@ -207,7 +213,9 @@ def test_reranker_cached_and_fetches_rerank_top_n(tmp_path, monkeypatch):
 
     # Multiple recall calls should reuse the cached reranker — not construct each time.
     for _ in range(3):
-        provider.recall("pytest", mode="vector", kind="fact", limit=3)
+        rows = provider.recall("pytest", mode="vector", kind="fact", limit=3)
+        assert len(rows) == 3
+        assert "_relevance_score" in rows[0]
 
     assert construction_count["n"] == 1, (
         f"expected reranker constructed once, got {construction_count['n']}"

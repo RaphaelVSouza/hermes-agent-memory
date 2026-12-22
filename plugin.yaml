@@ -1,4 +1,4 @@
-name: lancedb
+name: lancedb-memory
 version: 0.1.0
 description: "LanceDB hybrid memory — embedded vector + FTS recall, workspace facts, transparent forget."
 requires_env: []

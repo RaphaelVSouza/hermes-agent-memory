@@ -6,9 +6,10 @@ Thanks for your interest in improving the LanceDB memory plugin for Hermes Agent
 
 This repo isn't pip-installed — Hermes loads it from its directory. For local development:
 
+The fork's distribution URL is pending. Use an existing checkout of this fork (not the upstream repository):
+
 ```sh
-git clone https://github.com/lancedb/hermes-agent-memory
-cd hermes-agent-memory
+cd /path/to/your/hermes-lancedb-memory
 uv sync --extra dev
 ```
 
@@ -43,7 +44,7 @@ We follow [SemVer](https://semver.org). On a release:
 2. Add a `CHANGELOG.md` entry.
 3. Tag the commit (`vX.Y.Z`) and cut a GitHub Release.
 
-Because Hermes installs the plugin by cloning `main`, keep `main` releasable at all times.
+Keep `main` releasable at all times; the fork distribution URL is still pending.
 
 ## Reporting issues
 

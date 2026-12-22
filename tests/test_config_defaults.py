@@ -27,7 +27,7 @@ def test_defaults_are_loaded_from_default_config_yaml():
     # DEFAULTS must be sourced from default_config.yaml (single source of truth),
     # not a hardcoded dict — so the two can never drift.
     raw = yaml.safe_load((ROOT / "src" / "default_config.yaml").read_text(encoding="utf-8"))
-    expected = raw["plugins"]["lancedb"]
+    expected = raw["plugins"]["lancedb-memory"]
     assert cfg.DEFAULTS == expected
 
 

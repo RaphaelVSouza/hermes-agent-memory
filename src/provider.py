@@ -10,7 +10,9 @@ from agent.memory_provider import MemoryProvider
 from .config import DEFAULTS, load_config, save_plugin_config
 from .embeddings import OpenAICompatibleEmbedder, embedder_from_config
 from .extraction import extract
-from .retrieval import format_prefetch, recall as recall_memories
+from .redaction import Redactor, describe_error
+from .retrieval import format_prefetch
+from .retrieval import recall as recall_memories
 from .store import (
     LanceDBStore,
     content_hash,
@@ -28,6 +30,7 @@ class LanceDBMemoryProvider(MemoryProvider):
 
     def __init__(self) -> None:
         self._config: Dict[str, Any] = load_config()
+        self._redactor = Redactor.from_config(self._config.get("redaction"))
         self._session_id: str = ""
         self._hermes_home: str = ""
         self._platform: str = ""
@@ -47,7 +50,7 @@ class LanceDBMemoryProvider(MemoryProvider):
 
     @property
     def name(self) -> str:
-        return "lancedb"
+        return "lancedb-memory"
 
     @property
     def config(self) -> Dict[str, Any]:
@@ -83,6 +86,7 @@ class LanceDBMemoryProvider(MemoryProvider):
 
     def initialize(self, session_id: str, **kwargs) -> None:
         self._config = load_config()
+        self._redactor = Redactor.from_config(self._config.get("redaction"))
         self._session_id = session_id
         self._hermes_home = str(kwargs.get("hermes_home") or self._resolve_hermes_home())
         self._platform = str(kwargs.get("platform") or "")
@@ -142,7 +146,9 @@ class LanceDBMemoryProvider(MemoryProvider):
                     with self._prefetch_lock:
                         self._prefetch_result = formatted
             except Exception as exc:
-                logger.debug("lancedb prefetch failed: %s", exc)
+                logger.warning("lancedb prefetch failed: %s", describe_error(exc))
+                with self._prefetch_lock:
+                    self._prefetch_result = "## LanceDB Memory\nMemory recall failed; memory is unavailable."
 
         self._prefetch_thread = threading.Thread(target=_run, daemon=True, name="lancedb-prefetch")
         self._prefetch_thread.start()
@@ -263,7 +269,7 @@ class LanceDBMemoryProvider(MemoryProvider):
 
         if not isinstance(config.get("memory"), dict):
             config["memory"] = {}
-        config["memory"]["provider"] = "lancedb"
+        config["memory"]["provider"] = "lancedb-memory"
         save_config(config)
         save_plugin_config(DEFAULTS, hermes_home)
 
@@ -274,7 +280,7 @@ class LanceDBMemoryProvider(MemoryProvider):
             print(f"\n  ✓ LanceDB memory configured (embedding dim: {dim})")
         except Exception as exc:
             print("\n  ✓ LanceDB memory configured")
-            print(f"  ⚠ Embedding model warmup failed: {exc}")
+            print(f"  ⚠ Embedding model warmup failed: {describe_error(exc)}")
             print(f"  Re-run setup or start a chat once {api_key_env} is set.")
         print("  Start a new session to activate.\n")
 
@@ -293,7 +299,7 @@ class LanceDBMemoryProvider(MemoryProvider):
         reranker = self._get_reranker() if reranker_type == "cross-encoder" else None
         return recall_memories(
             self.store,
-            query,
+            self._redactor.redact(query),
             mode=mode or retrieval_cfg.get("mode", "hybrid"),
             kind=kind,
             category=category,
@@ -317,6 +323,9 @@ class LanceDBMemoryProvider(MemoryProvider):
         provenance_turn_ids: list[str] | None = None,
         source: str = "remember",
     ) -> Dict[str, Any]:
+        content = self._redactor.redact(content)
+        abstract = self._redactor.redact(abstract)
+        tags = self._redactor.redact_list(tags or [])
         return {
             "id": make_id("fact"),
             "kind": "fact",
@@ -338,6 +347,7 @@ class LanceDBMemoryProvider(MemoryProvider):
         }
 
     def _build_turn_row(self, role: str, content: str, session_id: str) -> Dict[str, Any]:
+        content = self._redactor.redact(content)
         message_index = self._message_index
         self._message_index += 1
         return {
@@ -367,6 +377,9 @@ class LanceDBMemoryProvider(MemoryProvider):
         user_turns = sum(1 for msg in messages if msg.get("role") == "user")
         if user_turns < min_turns:
             return []
+        # Redact before the extractor sees the transcript; evidence ids are then
+        # derived from the same redacted text the turn rows were stored with.
+        messages = self._redactor.redact_messages(messages)
         facts = extract(messages, self._context())
         inserted = []
         for fact in facts:
@@ -423,13 +436,13 @@ class LanceDBMemoryProvider(MemoryProvider):
         try:
             from lancedb.rerankers import CrossEncoderReranker
         except ImportError as exc:
-            logger.warning("lancedb cross-encoder reranker unavailable: %s", exc)
+            logger.warning("lancedb cross-encoder reranker unavailable: %s", describe_error(exc))
             return None
         try:
             logger.info("loading cross-encoder reranker %s", model_name)
             self._reranker = CrossEncoderReranker(model_name=model_name, column="content")
         except Exception as exc:
-            logger.warning("failed to construct cross-encoder reranker (%s): %s", model_name, exc)
+            logger.warning("failed to construct cross-encoder reranker (%s): %s", model_name, describe_error(exc))
             self._reranker = None
         return self._reranker
 

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from .embeddings import OpenAICompatibleEmbedder
+from .redaction import describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +139,7 @@ class LanceDBStore:
         import lancedb
 
         self.db_path.mkdir(parents=True, exist_ok=True)
-        self._db = lancedb.connect(str(self.db_path))
+        self._db = lancedb.connect(str(self.db_path), read_consistency_interval=timedelta(0))
         existed = True
         try:
             self._table = self._db.open_table(TABLE_NAME)
@@ -211,7 +212,7 @@ class LanceDBStore:
         try:
             self._table.create_fts_index("content")
         except Exception as exc:
-            logger.debug("create_fts_index skipped or failed: %s", exc)
+            logger.debug("create_fts_index skipped or failed: %s", describe_error(exc))
 
     def start_worker(self) -> None:
         self.open()
@@ -236,7 +237,7 @@ class LanceDBStore:
                 item = None
             if item is None:
                 if batch:
-                    self.add_rows(batch)
+                    self._add_queued_rows(batch)
                     batch = []
                 if self._closed.is_set():
                     return
@@ -244,8 +245,26 @@ class LanceDBStore:
             batch.append(item)
             self._queue.task_done()
             if len(batch) >= 16:
-                self.add_rows(batch)
+                self._add_queued_rows(batch)
                 batch = []
+
+    def _add_queued_rows(self, rows: list[dict[str, Any]]) -> None:
+        """Write a queued batch without letting one failure kill the writer.
+
+        Queued writes have no caller left to report to, so a failed batch
+        (embedder 429, Lance I/O error, ...) is logged with what was lost and
+        the writer keeps serving later rows.
+        """
+        try:
+            self.add_rows(rows)
+        except Exception as exc:
+            ids = [str(row.get("id") or "?") for row in rows]
+            logger.warning(
+                "lancedb writer failed to store %d queued row(s) %s; rows lost: %s",
+                len(rows),
+                ids,
+                describe_error(exc),
+            )
 
     def shutdown(self, timeout: float = 5.0) -> None:
         if self._worker and self._worker.is_alive():
@@ -264,7 +283,7 @@ class LanceDBStore:
             if item:
                 leftovers.append(item)
         if leftovers:
-            self.add_rows(leftovers)
+            self._add_queued_rows(leftovers)
 
     def add_rows(self, rows: list[dict[str, Any]]) -> None:
         if not rows:
@@ -288,7 +307,7 @@ class LanceDBStore:
         try:
             self._optimize_state_path.write_text(str(version))
         except OSError as exc:
-            logger.debug("failed to persist last optimize version: %s", exc)
+            logger.debug("failed to persist last optimize version: %s", describe_error(exc))
 
     def _maybe_optimize(self) -> None:
         if not self._maintenance_enabled or self._optimize_every <= 0 or self._table is None:
@@ -296,7 +315,7 @@ class LanceDBStore:
         try:
             current = int(self._table.version)
         except Exception as exc:
-            logger.debug("could not read table.version for compaction check: %s", exc)
+            logger.debug("could not read table.version for compaction check: %s", describe_error(exc))
             return
         last = self._read_last_optimize_version()
         if current - last < self._optimize_every:
@@ -327,7 +346,7 @@ class LanceDBStore:
             self._write_last_optimize_version(version)
             logger.info("lancedb optimize finished (version=%s)", version)
         except Exception as exc:
-            logger.warning("lancedb optimize failed: %s", exc)
+            logger.warning("lancedb optimize failed: %s", describe_error(exc))
         finally:
             self._optimize_lock.release()
 

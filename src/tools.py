@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from typing import Any, Dict
 
+from .redaction import describe_error
+
 try:
     from tools.registry import tool_error
 except Exception:  # pragma: no cover - outside Hermes
@@ -104,15 +106,18 @@ class LanceDBToolDispatcher:
         self.provider = provider
 
     def handle(self, tool_name: str, args: Dict[str, Any]) -> str:
-        if tool_name == "lancedb_recall":
-            return self._recall(args)
-        if tool_name == "lancedb_remember":
-            return self._remember(args)
-        if tool_name == "lancedb_read":
-            return self._read(args)
-        if tool_name == "lancedb_forget":
-            return self._forget(args)
-        return tool_error(f"Unknown LanceDB memory tool: {tool_name}")
+        try:
+            if tool_name == "lancedb_recall":
+                return self._recall(args)
+            if tool_name == "lancedb_remember":
+                return self._remember(args)
+            if tool_name == "lancedb_read":
+                return self._read(args)
+            if tool_name == "lancedb_forget":
+                return self._forget(args)
+            return tool_error(f"Unknown LanceDB memory tool: {tool_name}")
+        except Exception as exc:
+            return tool_error(f"{tool_name} failed: {describe_error(exc)}")
 
     def _recall(self, args: Dict[str, Any]) -> str:
         query = str(args.get("query") or "").strip()
@@ -148,7 +153,7 @@ class LanceDBToolDispatcher:
         if existing:
             return _json({"status": "exists", "id": existing.get("id"), "content": existing.get("content")})
         self.provider.store.add_row(row)
-        return _json({"status": "stored", "id": row["id"], "content": content})
+        return _json({"status": "stored", "id": row["id"], "content": row["content"]})
 
     def _read(self, args: Dict[str, Any]) -> str:
         memory_id = str(args.get("id") or "").strip()

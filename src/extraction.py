@@ -1,9 +1,10 @@
 """LLM fact extraction for LanceDB memory."""
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any, Dict, List
+
+from .redaction import describe_error
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,8 @@ Return JSON with a facts array. Each fact has:
   evidence   - message indexes that support the fact
 
 Skip trivial, temporary, repeated, or purely session-local details."""
+
+EXTRACTION_INSTRUCTIONS = "Extract durable memories from the transcript below as a JSON object with a facts array."
 
 VALID_CATEGORIES = {"preference", "entity", "event", "case", "pattern", "general"}
 
@@ -34,40 +37,45 @@ def format_messages_with_indexes(messages: List[Dict[str, Any]]) -> str:
 
 
 def extract(messages: List[Dict[str, Any]], context: Dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    """Extract durable facts using Hermes's auxiliary LLM client."""
+    """Extract durable facts through the host-owned plugin LLM (``lancedb_extraction`` task)."""
     if not messages:
         return []
-    try:
-        from agent.auxiliary_client import call_llm
-    except Exception as exc:
-        logger.debug("auxiliary client unavailable for lancedb extraction: %s", exc)
+    transcript = format_messages_with_indexes(messages)
+    if not transcript:
+        # Only system/tool/empty messages: nothing to extract, no LLM call.
         return []
-
     try:
-        response = call_llm(
+        from agent.plugin_llm import PluginLlm
+
+        result = PluginLlm(plugin_id="lancedb-memory").complete_structured(
+            instructions=EXTRACTION_INSTRUCTIONS,
+            system_prompt=EXTRACTION_SYSTEM,
+            input=[{"type": "text", "text": transcript}],
+            json_mode=True,
             task="lancedb_extraction",
-            messages=[
-                {"role": "system", "content": EXTRACTION_SYSTEM},
-                {"role": "user", "content": format_messages_with_indexes(messages)},
-            ],
-            response_format={"type": "json_object"},
-            timeout=30,
+            purpose="memory extraction",
         )
     except Exception as exc:
-        logger.debug("lancedb extraction call failed: %s", exc)
+        logger.warning("lancedb extraction call failed: %s", describe_error(exc))
         return []
 
-    text = getattr(response, "content", response)
-    if not isinstance(text, str):
-        text = str(text)
-    try:
-        payload = json.loads(text)
-    except Exception as exc:
-        logger.debug("lancedb extraction returned non-json: %s", exc)
+    payload = getattr(result, "parsed", None)
+    if not isinstance(payload, dict):
+        logger.warning(
+            "lancedb extraction returned a non-object payload (%s); no facts extracted",
+            type(payload).__name__,
+        )
         return []
 
-    facts = payload.get("facts", [])
+    if "facts" not in payload:
+        logger.warning("lancedb extraction payload has no 'facts' key; no facts extracted")
+        return []
+    facts = payload["facts"]
     if not isinstance(facts, list):
+        logger.warning(
+            "lancedb extraction 'facts' is %s, expected a list; no facts extracted",
+            type(facts).__name__,
+        )
         return []
     cleaned = []
     for fact in facts:

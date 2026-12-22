@@ -32,6 +32,12 @@ else:
 def register(ctx) -> None:
     """Register the LanceDB memory provider with the Hermes plugin context."""
     ctx.register_memory_provider(LanceDBMemoryProvider())
+    ctx.register_auxiliary_task(
+        "lancedb_extraction",
+        display_name="LanceDB extraction",
+        description="Extract durable memories from conversation transcripts.",
+        defaults={"timeout": 30},
+    )
 
 
 __all__ = ["LanceDBMemoryProvider", "register"]

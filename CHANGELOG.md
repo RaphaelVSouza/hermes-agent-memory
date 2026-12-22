@@ -1,19 +1,23 @@
 # Changelog
 
 All notable changes to this project are documented here. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres
-to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versioning follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Changes in the local working tree, not a released version:
+
+- Rename the provider and configuration block to `lancedb-memory`. Tool names and the `lancedb/` database directory remain unchanged. Warn about a legacy-only settings block without migrating it.
+- Use structured `PluginLlm` extraction with task `lancedb_extraction` and a separate system prompt. Direct construction conflicts with host guidance; host-isolated extraction is a source-inspection concern, not a reproduced result.
+- Add configurable best-effort local secret redaction and sanitization on covered error paths, with dedicated tests.
+- Surface read failures, request immediate LanceDB read consistency, and keep the background writer alive after a failed batch. Failed queued rows are lost without writer-level retry.
+- Correct cross-encoder query handling and rebuild the query after reranker failure; warn on degraded retrieval.
+
 ## [0.1.0]
 
-- Initial release: a LanceDB-backed Hermes memory provider exposing four tools —
-  `lancedb_remember`, `lancedb_recall`, `lancedb_read`, and `lancedb_forget`.
-- Vector recall by default, with optional hybrid (vector + BM25) retrieval and
-  RRF / vector-biased linear / cross-encoder fusion.
-- Mid-session fact extraction on pre-compress and session end, with provenance
-  back to the source messages.
+- Initial upstream release: a LanceDB-backed Hermes memory provider exposing four tools — `lancedb_remember`, `lancedb_recall`, `lancedb_read`, and `lancedb_forget`.
+- Vector recall by default, with optional hybrid (vector + BM25) retrieval and RRF / vector-biased linear / cross-encoder fusion.
+- Mid-session fact extraction on pre-compress and session end, with provenance back to the source messages.
 - Workspace-scoped storage, content-hash dedupe, and background auto-compaction.
-- OpenAI-compatible embeddings client (point it at any compatible endpoint).
-- LongMemEval benchmark harness under `benchmarks/`.
+- OpenAI-compatible embeddings client and LongMemEval benchmark harness under `benchmarks/`.

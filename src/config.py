@@ -2,7 +2,7 @@
 
 The plugin's default settings live in ``default_config.yaml`` (the single
 source of truth). This module loads them and merges any user overrides from
-``$HERMES_HOME/config.yaml`` under ``plugins.lancedb``.
+``$HERMES_HOME/config.yaml`` under ``plugins.lancedb-memory``.
 
 Users configure the plugin by editing ``~/.hermes/config.yaml`` — copy-paste
 ``default_config.yaml`` to get started. Do not edit this module or
@@ -21,17 +21,20 @@ import yaml
 logger = logging.getLogger(__name__)
 
 _DEFAULT_CONFIG_PATH = Path(__file__).parent / "default_config.yaml"
+_SLUG = "lancedb-memory"
+# Upstream releases read ``plugins.lancedb``; that block is no longer consulted.
+_LEGACY_SLUG = "lancedb"
 
 
 def _load_defaults() -> Dict[str, Any]:
     """Load the plugin's defaults from default_config.yaml (single source).
 
-    Returns the ``plugins.lancedb`` block. Raised errors are intentional — a
+    Returns the ``plugins.lancedb-memory`` block. Raised errors are intentional — a
     missing or malformed defaults file is a packaging bug, not a runtime
     fallback condition.
     """
     raw = yaml.safe_load(_DEFAULT_CONFIG_PATH.read_text(encoding="utf-8")) or {}
-    return (raw.get("plugins", {}) or {}).get("lancedb", {}) or {}
+    return (raw.get("plugins", {}) or {}).get("lancedb-memory", {}) or {}
 
 
 DEFAULTS: Dict[str, Any] = _load_defaults()
@@ -48,6 +51,24 @@ def _deep_merge(base: Dict[str, Any], overlay: Dict[str, Any]) -> Dict[str, Any]
     return result
 
 
+def _warn_if_legacy_only(raw: Any, config_path: Path) -> None:
+    """Warn when only the pre-rename block exists; migrating it is the user's call."""
+    plugins = raw.get("plugins") if isinstance(raw, dict) else None
+    if not isinstance(plugins, dict) or _LEGACY_SLUG not in plugins or _SLUG in plugins:
+        return
+    logger.warning(
+        "%s has a legacy plugins.%s block but no plugins.%s block; the legacy block is "
+        "ignored and plugin defaults are used. To migrate, rename the key plugins.%s to "
+        "plugins.%s (keep its contents) and set memory.provider: %s, then start a new session.",
+        config_path,
+        _LEGACY_SLUG,
+        _SLUG,
+        _LEGACY_SLUG,
+        _SLUG,
+        _SLUG,
+    )
+
+
 def load_config() -> Dict[str, Any]:
     """Return defaults merged with user overrides from ~/.hermes/config.yaml.
 
@@ -55,8 +76,8 @@ def load_config() -> Dict[str, Any]:
     where the hermes_* modules aren't importable) or when no config.yaml exists.
     """
     try:
-        from hermes_constants import get_hermes_home
         from hermes_cli.config import cfg_get
+        from hermes_constants import get_hermes_home
     except ImportError:
         return copy.deepcopy(DEFAULTS)
 
@@ -67,15 +88,19 @@ def load_config() -> Dict[str, Any]:
     try:
         with open(config_path, encoding="utf-8-sig") as f:
             raw = yaml.safe_load(f) or {}
-        user_cfg = cfg_get(raw, "plugins", "lancedb", default={}) or {}
+        _warn_if_legacy_only(raw, config_path)
+        user_cfg = cfg_get(raw, "plugins", "lancedb-memory", default={}) or {}
         return _deep_merge(DEFAULTS, user_cfg)
     except Exception as exc:
-        logger.warning("Failed to load lancedb plugin config (%s); using defaults", exc)
+        # Type only: YAML errors quote the offending line, which may hold a secret.
+        logger.warning(
+            "Failed to load lancedb-memory plugin config (%s); using defaults", type(exc).__name__
+        )
         return copy.deepcopy(DEFAULTS)
 
 
 def save_plugin_config(values: Dict[str, Any], hermes_home: str) -> None:
-    """Write LanceDB plugin config under plugins.lancedb in config.yaml."""
+    """Write LanceDB plugin config under plugins.lancedb-memory in config.yaml."""
     config_path = Path(hermes_home) / "config.yaml"
 
     existing: Dict[str, Any] = {}
@@ -87,7 +112,7 @@ def save_plugin_config(values: Dict[str, Any], hermes_home: str) -> None:
 
     merged_values = _deep_merge(DEFAULTS, values or {})
     existing.setdefault("plugins", {})
-    existing["plugins"]["lancedb"] = merged_values
+    existing["plugins"]["lancedb-memory"] = merged_values
 
     config_path.parent.mkdir(parents=True, exist_ok=True)
     with open(config_path, "w", encoding="utf-8") as f:

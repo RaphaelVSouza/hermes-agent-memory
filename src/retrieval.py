@@ -5,6 +5,7 @@ import logging
 from typing import Any, Dict, List
 
 from .config import DEFAULTS
+from .redaction import describe_error
 from .store import RESULT_COLUMNS, build_filter
 
 logger = logging.getLogger(__name__)
@@ -24,20 +25,38 @@ def _limit(value: Any, default: int) -> int:
     return max(1, min(parsed, 50))
 
 
-def _apply_cross_encoder(builder, *, model: str, instance: Any = None):
+def _rerank(builder, reranker: Any, query_string: str | None):
+    # Vector queries are built from an embedding, so LanceDB needs the text
+    # query passed explicitly; FTS/hybrid builders already carry it.
+    if query_string is not None:
+        return builder.rerank(reranker, query_string=query_string)
+    return builder.rerank(reranker)
+
+
+def _apply_cross_encoder(
+    builder, *, model: str, instance: Any = None, query_string: str | None = None
+):
+    """Attach a cross-encoder reranker, or return ``None`` if that failed.
+
+    ``builder.rerank()`` stores the reranker on the builder before validating
+    its arguments, so a builder whose rerank() raised is not "unranked": the
+    caller must build a fresh builder instead of reusing it.
+    """
     if instance is not None:
         try:
-            return builder.rerank(instance)
+            return _rerank(builder, instance, query_string)
         except Exception as exc:
-            logger.warning("lancedb reranker.rerank() failed (%s); falling back unranked", exc)
-            return builder
+            logger.warning("lancedb reranker.rerank() failed (%s); falling back unranked", describe_error(exc))
+            return None
     try:
         from lancedb.rerankers import CrossEncoderReranker
 
-        return builder.rerank(CrossEncoderReranker(model_name=model, column="content"))
+        return _rerank(
+            builder, CrossEncoderReranker(model_name=model, column="content"), query_string
+        )
     except Exception as exc:
-        logger.warning("lancedb cross-encoder reranker unavailable: %s", exc)
-        return builder
+        logger.warning("lancedb cross-encoder reranker unavailable: %s", describe_error(exc))
+        return None
 
 
 def _apply_linear(builder, *, weight: float):
@@ -49,7 +68,7 @@ def _apply_linear(builder, *, weight: float):
 
         return builder.rerank(LinearCombinationReranker(weight=weight))
     except Exception as exc:
-        logger.warning("lancedb linear reranker unavailable (%s); using default RRF", exc)
+        logger.warning("lancedb linear reranker unavailable (%s); using default RRF", describe_error(exc))
         return builder
 
 
@@ -79,38 +98,48 @@ def recall(
 
     where = build_filter(workspace=workspace, user_id=user_id, kind=kind, category=category)
     table = store.table
+    vector = store.embedder.embed_one(query) if mode != "fts" else None
+    score_col = {"vector": "_distance", "fts": "_score"}.get(mode, "_relevance_score")
 
-    if mode == "vector":
-        vector = store.embedder.embed_one(query)
-        builder = table.search(vector, query_type="vector", vector_column_name="vector")
-        score_col = "_distance"
-    elif mode == "fts":
-        builder = table.search(query, query_type="fts", fts_columns="content")
-        score_col = "_score"
-    else:
-        vector = store.embedder.embed_one(query)
-        builder = (
-            table.search(query_type="hybrid", vector_column_name="vector", fts_columns="content")
-            .vector(vector)
-            .text(query)
-        )
-        score_col = "_relevance_score"
+    def _builder():
+        if mode == "vector":
+            builder = table.search(vector, query_type="vector", vector_column_name="vector")
+        elif mode == "fts":
+            builder = table.search(query, query_type="fts", fts_columns="content")
+        else:
+            builder = (
+                table.search(query_type="hybrid", vector_column_name="vector", fts_columns="content")
+                .vector(vector)
+                .text(query)
+            )
+        if where:
+            builder = builder.where(where, prefilter=True)
+        return builder
 
-    if where:
-        builder = builder.where(where, prefilter=True)
-
+    builder = _builder()
     # Hybrid fusion strategy. rrf -> leave the builder alone (LanceDB applies
     # its default RRF). linear -> weighted score combination biased by
     # reranker_weight. cross-encoder -> a rerank pass over an oversampled pool.
-    cross_encoder_active = reranker_type == "cross-encoder"
-    if cross_encoder_active:
-        builder = _apply_cross_encoder(builder, model=reranker_model, instance=reranker)
+    cross_encoder_active = False
+    if reranker_type == "cross-encoder":
+        reranked = _apply_cross_encoder(
+            builder,
+            model=reranker_model,
+            instance=reranker,
+            query_string=query if mode == "vector" else None,
+        )
+        if reranked is None:
+            builder = _builder()
+        else:
+            builder = reranked
+            cross_encoder_active = True
     elif reranker_type == "linear" and mode == "hybrid":
         builder = _apply_linear(builder, weight=reranker_weight)
     # Cross-encoder: pull rerank_top_n candidates (must be >= top_k) and let
     # the reranker reorder them; slice back to limit after .to_list().
     fetch_limit = max(rerank_top_n, limit) if cross_encoder_active else limit
-    try:
+
+    def _fetch(builder, n: int) -> list[dict[str, Any]]:
         if mode == "hybrid":
             # Hybrid can't name a score column in select(): _relevance_score is
             # produced only AFTER the vector + FTS legs fuse, and naming any
@@ -122,17 +151,29 @@ def recall(
             # Python to the same shape the other modes return — dropping the
             # heavy `vector` column while keeping RESULT_COLUMNS + the score.
             keep = set(RESULT_COLUMNS) | set(_SCORE_COLUMNS)
-            rows = builder.limit(fetch_limit).to_list()
-            rows = [{k: v for k, v in row.items() if k in keep} for row in rows]
-        else:
-            # vector/fts are single-leg: naming the score column is safe and
-            # avoids the auto-projection deprecation warning.
-            rows = builder.select(RESULT_COLUMNS + [score_col]).limit(fetch_limit).to_list()
+            rows = builder.limit(n).to_list()
+            return [{k: v for k, v in row.items() if k in keep} for row in rows]
+        # vector/fts are single-leg: naming the score column is safe and
+        # avoids the auto-projection deprecation warning.
+        return builder.select(RESULT_COLUMNS + [score_col]).limit(n).to_list()
+
+    try:
+        try:
+            rows = _fetch(builder, fetch_limit)
+        except Exception as exc:
+            if not cross_encoder_active:
+                raise
+            # A broken rerank pass degrades ranking, not the read itself:
+            # rerun the same query unranked, visibly.
+            logger.warning(
+                "lancedb cross-encoder rerank failed (%s); returning unranked results", describe_error(exc)
+            )
+            rows = _fetch(_builder(), limit)
         return rows[:limit]
     except Exception as exc:
         # Warn (not debug): a hybrid->vector fallback silently degrades the
         # default retrieval mode, so it must be visible.
-        logger.warning("lancedb recall failed (mode=%s); falling back: %s", mode, exc)
+        logger.warning("lancedb recall failed (mode=%s); falling back: %s", mode, describe_error(exc))
         if mode == "hybrid":
             return recall(
                 store,
@@ -146,7 +187,7 @@ def recall(
                 reranker_type="rrf",
                 reranker_model=reranker_model,
             )
-        return []
+        raise
 
 
 def format_prefetch(rows: list[dict[str, Any]], *, max_items: int = 5) -> str:

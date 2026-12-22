@@ -1,10 +1,10 @@
 # hermes-agent-memory
 
-LanceDB-backed memory provider plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent).
+LanceDB-backed memory provider plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent). This fork derives from `lancedb/hermes-agent-memory` at commit `6691591`; its distribution URL is pending.
 
-Embeds a workspace-scoped LanceDB table at `~/.hermes/lancedb/memories.lance` and exposes four tools to the agent: `lancedb_recall`, `lancedb_remember`, `lancedb_read`, `lancedb_forget`. Recall defaults to pure vector ANN over OpenAI embeddings, with an optional hybrid mode (vector + BM25, fused via RRF / linear / cross-encoder) per call or via config. Durable facts are extracted from sessions at pre-compress and session end. The memory store runs entirely in Hermes's Python process — no external memory service, no server (embeddings call your configured embeddings API).
+Embeds a workspace-scoped LanceDB table at `<hermes_home>/lancedb/memories.lance` (for the default home, `~/.hermes/lancedb/memories.lance`) and exposes four tools to the agent: `lancedb_recall`, `lancedb_remember`, `lancedb_read`, `lancedb_forget`. Recall defaults to pure vector ANN over OpenAI embeddings, with an optional hybrid mode (vector + BM25, fused via RRF / linear / cross-encoder) per call or via config. Durable facts are extracted from sessions at pre-compress and session end. The memory store runs entirely in Hermes's Python process — no external memory service, no server (embeddings call your configured embeddings API).
 
-> **Just want to install it?** Jump straight to **[Installation (users)](#installation-users)** — about five minutes, and you can try it in an isolated profile that won't touch your existing Hermes setup.
+> **Just want to install it?** Jump straight to **[Installation (users)](#installation-users)**. The fork's distribution URL is pending; you can use an existing checkout and try it in an isolated profile.
 
 ## Features
 
@@ -75,11 +75,7 @@ hermes doctor           # final sanity check
 
 ### 2. Install the plugin
 
-```sh
-hermes plugins install lancedb/hermes-agent-memory
-```
-
-This shallow-clones `https://github.com/lancedb/hermes-agent-memory.git` into `~/.hermes/plugins/lancedb/` and renders `after-install.md` in a Rich panel telling you what's next. To pull updates later, re-run the same command.
+The distribution URL for this fork is pending. Use an existing checkout of this fork and follow the [developer symlink instructions](#2-symlink-into-hermess-plugins-directory); do not install the upstream repository as a substitute. See [after-install.md](after-install.md) for next steps.
 
 ### 3. Install runtime dependencies into Hermes's venv
 
@@ -102,10 +98,10 @@ Embeddings call the OpenAI API, so set `OPENAI_API_KEY` in your environment (or 
 
 ```sh
 hermes memory setup
-# pick "lancedb"
+# pick "lancedb-memory"
 ```
 
-This writes `memory.provider: lancedb` into `~/.hermes/config.yaml` and writes the plugin defaults under `plugins.lancedb`. Embeddings use OpenAI `text-embedding-3-small` (1536-dim) via the API — there's no local model to download, but `OPENAI_API_KEY` must be set.
+This writes `memory.provider: lancedb-memory` into `~/.hermes/config.yaml` and writes the plugin defaults under `plugins.lancedb-memory`. Embeddings use OpenAI `text-embedding-3-small` (1536-dim) via the API — there's no local model to download, but `OPENAI_API_KEY` must be set.
 
 ```sh
 # ✓ LanceDB memory configured (embedding dim: 1536)
@@ -117,12 +113,12 @@ This writes `memory.provider: lancedb` into `~/.hermes/config.yaml` and writes t
 The most common "memory isn't working" report is simply the provider not being active — Hermes silently falls back to its built-in notes if `memory.provider` isn't set, and you'd never call the `lancedb_*` tools. Confirm it's on before you start chatting:
 
 ```sh
-hermes memory status          # look for: Provider: lancedb, installed ✓, available ✓
-hermes plugins list           # should list "lancedb"
+hermes memory status          # look for: Provider: lancedb-memory, installed ✓, available ✓
+hermes plugins list           # should list "lancedb-memory"
 hermes chat -q "Hello"        # agent.log should contain `lancedb provider initialized`
 ```
 
-If `memory status` shows no provider (or the wrong one), re-run `hermes memory setup` and pick `lancedb`. (Add `-p <name>` to all three if you used an isolated profile.)
+If `memory status` shows no provider (or the wrong one), re-run `hermes memory setup` and pick `lancedb-memory`. (Add `-p <name>` to all three if you used an isolated profile.)
 
 ---
 
@@ -130,10 +126,11 @@ If `memory status` shows no provider (or the wrong one), re-run `hermes memory s
 
 Use this section if you're working on the plugin's source.
 
-### 1. Clone and create the dev venv
+### 1. Use the fork checkout and create the dev venv
+
+The fork distribution URL is pending; start from an existing checkout of this fork.
 
 ```sh
-git clone https://github.com/lancedb/hermes-agent-memory /path/to/your/hermes-agent-memory
 cd /path/to/your/hermes-agent-memory
 uv sync --extra dev
 ```
@@ -143,13 +140,13 @@ uv sync --extra dev
 ### 2. Symlink into Hermes's plugins directory
 
 ```sh
-ln -sf /path/to/your/hermes-agent-memory ~/.hermes/plugins/lancedb
+ln -sf /path/to/your/hermes-agent-memory ~/.hermes/plugins/lancedb-memory
 ```
 
 Edits to source files are picked up on the next Hermes session: no reinstall.
 
 > [!WARNING]
-> Once this symlink exists, **don't also run `hermes plugins install lancedb/...`** — the installer will refuse with `Invalid plugin name 'lancedb': resolves outside the plugins directory` because the path points outside `~/.hermes/plugins`. The symlink *is* your install; just edit and restart Hermes. (Profiles are isolated, so you can still `hermes -p <name> plugins install …` into a separate profile.)
+> The symlink *is* your install; just edit and restart Hermes. Do not install over the symlink. For a profile, use its own plugins directory instead of the default home's directory.
 
 ### 3. Install runtime deps into Hermes's venv
 
@@ -193,8 +190,8 @@ The provider's system-prompt block instructs the model when to use each tool: `l
 
 | You choose | Options | Set in | Scope |
 |---|---|---|---|
-| **Search mode** | `vector` (default) · `hybrid` | `lancedb_recall`'s `mode` argument; default from key `plugins.lancedb.retrieval.mode` in `~/.hermes/config.yaml` | per call |
-| **Hybrid fusion** | `rrf` · `linear` · `cross-encoder` | key `plugins.lancedb.retrieval.reranker.type` in `~/.hermes/config.yaml` | global |
+| **Search mode** | `vector` (default) · `hybrid` | `lancedb_recall`'s `mode` argument; default from key `plugins.lancedb-memory.retrieval.mode` in `~/.hermes/config.yaml` | per call |
+| **Hybrid fusion** | `rrf` · `linear` · `cross-encoder` | key `plugins.lancedb-memory.retrieval.reranker.type` in `~/.hermes/config.yaml` | global |
 
 Fusion only applies to `hybrid` mode and is config-only — the agent picks the *mode* per call, but the *fusion* is a global setting. To switch RRF → vector-biased `linear`, set `reranker.type: linear` (and `reranker.weight`) in `~/.hermes/config.yaml`.
 
@@ -218,16 +215,18 @@ Two details: `vector` projects its score column, but `hybrid` fetches unprojecte
 
 ## Configuration reference
 
-**You don't have to configure anything** — once the provider is activated (`hermes memory setup`, which sets `memory.provider: lancedb`), the plugin runs on its shipped defaults from [`default_config.yaml`](src/default_config.yaml). `~/.hermes/config.yaml` is purely for *overrides*: keys you set there win, keys you omit fall back to the defaults. To customize, **copy the blocks from `default_config.yaml` into your `~/.hermes/config.yaml`** and edit only what you want to change.
+**You don't have to configure anything** — once the provider is activated (`hermes memory setup`, which sets `memory.provider: lancedb-memory`), the plugin runs on its shipped defaults from [`default_config.yaml`](src/default_config.yaml). `~/.hermes/config.yaml` is purely for *overrides*: keys you set there win, keys you omit fall back to the defaults. To customize, **copy the blocks from `default_config.yaml` into your `~/.hermes/config.yaml`** and edit only what you want to change.
 
-By default embeddings call the OpenAI API (`OPENAI_API_KEY` required); everything else is local. Don't edit `default_config.yaml` to change your own setup — a plugin update overwrites it; edit `~/.hermes/config.yaml`.
+The legacy `plugins.lancedb` block is ignored; when it is the only plugin block, a warning is logged and defaults are used. No automatic migration occurs. The `lancedb_*` tool names and `<hermes_home>/lancedb/` storage path are unchanged.
+
+By default embeddings call the OpenAI API (`OPENAI_API_KEY` required); extraction may also call an LLM, while storage is local. Don't edit `default_config.yaml` to change your own setup — a plugin update overwrites it; edit `~/.hermes/config.yaml`.
 
 To use a different embeddings backend, point the OpenAI-compatible client at any endpoint that speaks the same shape (no code change needed). For example, a hosted non-OpenAI model via OpenRouter:
 
 ```yaml
 # ~/.hermes/config.yaml
 plugins:
-  lancedb:
+  lancedb-memory:
     embedding:
       model: google/gemini-embedding-001
       base_url: https://openrouter.ai/api/v1
@@ -239,7 +238,7 @@ plugins:
 ```yaml
 # ~/.hermes/config.yaml
 plugins:
-  lancedb:
+  lancedb-memory:
     embedding:
       model: nomic-embed-text
       base_url: http://localhost:11434/v1
@@ -273,7 +272,7 @@ Changing the embedding model (or its dimension) against an existing store requir
 
 ### Auxiliary LLM for extraction
 
-`extraction` uses Hermes's auxiliary client. Point it at a cheaper model independent of your main chat model:
+`extraction` uses `PluginLlm.complete_structured` with the `lancedb_extraction` task and a separate system prompt. Point the task at a cheaper model independent of your main chat model:
 
 ```yaml
 auxiliary:
@@ -282,7 +281,11 @@ auxiliary:
     model: google/gemini-3-flash
 ```
 
-Hermes handles provider routing, fallback, and credit exhaustion.
+Hermes handles provider routing, fallback, and credit exhaustion. With `plugins.isolation: host`, extraction returns no facts: this limitation was identified by source inspection, not reproduced in a live run.
+
+### Redaction
+
+`plugins.lancedb-memory.redaction.enabled` defaults to `true`; `redaction.extra_patterns` is a list of additional regular expressions (default `[]`). Redaction is best effort, not a guarantee that every secret is detected. It applies to covered text before storage and before embedding or extraction requests.
 
 ---
 
@@ -294,7 +297,7 @@ Hermes handles provider routing, fallback, and credit exhaustion.
 | `~/.hermes/lancedb/.last_optimize_version` | Sentinel file: `table.version` at the most recent successful `optimize()`. Used to decide when the next auto-compaction fires. |
 | `~/.cache/huggingface/` | Cross-encoder reranker model cache (managed by HuggingFace). Only present if `reranker.type: cross-encoder` is enabled — embeddings use the OpenAI API and cache nothing locally. |
 
-The dataset is a single table named `memories` containing both fact and turn rows; the `kind` column distinguishes them. To poke at it directly:
+Storage is under `<hermes_home>/lancedb/`; the paths above show the default home. The dataset is a single table named `memories` containing both fact and turn rows; the `kind` column distinguishes them. To poke at it directly:
 
 ```sh
 uv run --project ~/.hermes/hermes-agent python -c "
@@ -319,9 +322,11 @@ If `maintenance.enabled: false`, none of this runs and the dataset will grow wit
 
 ## Troubleshooting
 
-**`hermes plugins list` doesn't show `lancedb`.** Check the symlink: `ls -l ~/.hermes/plugins/lancedb` should resolve to this repo (or wherever you installed it).
+Read failures are surfaced as errors (prefetch reports memory unavailable), rather than silently treated as empty results. A failed queued write batch is logged and discarded without writer-level retry; the background writer continues with later rows.
 
-**`lancedb_*` tools missing, or the agent only writes built-in memory.** The provider isn't active. Run `hermes memory status` — you want `Provider: lancedb` with `available ✓`. If it's blank, the provider was never switched on: run `hermes memory setup` and pick `lancedb` (this sets `memory.provider: lancedb` in `~/.hermes/config.yaml`). Confirm `agent.log` contains `lancedb provider initialized` on session start. Using a profile? Add `-p <name>` to these commands.
+**`hermes plugins list` doesn't show `lancedb-memory`.** Check the symlink: `ls -l ~/.hermes/plugins/lancedb-memory` should resolve to this repo (or wherever you installed it).
+
+**`lancedb_*` tools missing, or the agent only writes built-in memory.** The provider isn't active. Run `hermes memory status` — you want `Provider: lancedb-memory` with `available ✓`. If it's blank, the provider was never switched on: run `hermes memory setup` and pick `lancedb-memory` (this sets `memory.provider: lancedb-memory` in `~/.hermes/config.yaml`). Confirm `agent.log` contains `lancedb provider initialized` on session start. Using a profile? Add `-p <name>` to these commands.
 
 **Recall fails with an auth error.** Embeddings call the OpenAI API — make sure `OPENAI_API_KEY` is set in the environment (or `~/.hermes/.env`). With `reranker.type: cross-encoder`, the sentence-transformers reranker model is downloaded to `~/.cache/huggingface/` on first use and preloaded during `initialize()` so the first user query doesn't pay the model-load cost.
 

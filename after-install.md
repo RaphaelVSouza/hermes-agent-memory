@@ -18,10 +18,10 @@ Then run the setup wizard:
 
 ```
 hermes memory setup
-# pick "lancedb" from the list
+# pick "lancedb-memory" from the list
 ```
 
-Setup writes `memory.provider: lancedb`. Embeddings use OpenAI
+Setup writes `memory.provider: lancedb-memory` and plugin settings under `plugins.lancedb-memory`. A legacy-only `plugins.lancedb` block triggers a warning and is ignored; it is not migrated automatically. Embeddings use OpenAI
 `text-embedding-3-small` (1536-dim) via the API — there's no local model to
 download, but you must set `OPENAI_API_KEY` (in your environment or
 `~/.hermes/.env`).
@@ -47,7 +47,7 @@ Use a different OpenAI embedding model:
 ```yaml
 # ~/.hermes/config.yaml
 plugins:
-  lancedb:
+  lancedb-memory:
     embedding:
       model: text-embedding-3-large   # changing dim requires recreating the table
 ```
@@ -58,7 +58,7 @@ Ollama (no code change needed):
 ```yaml
 # ~/.hermes/config.yaml
 plugins:
-  lancedb:
+  lancedb-memory:
     embedding:
       model: nomic-embed-text
       base_url: http://localhost:11434/v1
@@ -72,7 +72,7 @@ plugin needs it):
 
 ```yaml
 plugins:
-  lancedb:
+  lancedb-memory:
     retrieval:
       reranker:
         type: cross-encoder
