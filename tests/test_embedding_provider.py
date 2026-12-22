@@ -75,7 +75,7 @@ def test_unknown_provider_fails_on_use_and_never_reaches_openai(providers, monke
     monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
     embedder = _mod("src.embeddings").embedder_from_config({"provider": "nope", "model": "m"})
     with pytest.raises(RuntimeError, match="nope"):
-        embedder.client
+        _ = embedder.client
 
 
 def _saved(tmp_path):

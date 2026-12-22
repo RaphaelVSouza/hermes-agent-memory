@@ -9,9 +9,9 @@ from agent.memory_provider import MemoryProvider
 
 from . import providers
 from .config import DEFAULTS, load_config, save_plugin_config
-from .picker import pick
 from .embeddings import OpenAICompatibleEmbedder, embedder_from_config
 from .extraction import extract
+from .picker import pick
 from .redaction import Redactor, describe_error
 from .retrieval import format_prefetch
 from .retrieval import recall as recall_memories
@@ -273,12 +273,12 @@ class LanceDBMemoryProvider(MemoryProvider):
         save_plugin_config(cfg, hermes_home)
         self._config = cfg
 
-    def read_config_fields(self, hermes_home: str) -> Dict[str, Any]:
+    def read_config_fields(self, hermes_home: str) -> dict[str, Any]:
         self._config = load_config()
         values = {f["key"]: f["default"] for f in self.get_config_schema()}
         return {"values": values, "placeholders": {}}
 
-    def write_config_fields(self, values: Dict[str, Any], hermes_home: str) -> None:
+    def write_config_fields(self, values: dict[str, Any], hermes_home: str) -> None:
         chosen = values.get("embedding_provider")
         if chosen and not providers.is_manual(chosen) and chosen not in providers.provider_names():
             raise ValueError(f"unknown embedding provider: {chosen}")

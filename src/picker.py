@@ -1,7 +1,7 @@
 """Interactive embedding selection, shared by setup and ``hermes lancedb-memory``."""
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 from . import providers
 from .config import load_config, save_embedding

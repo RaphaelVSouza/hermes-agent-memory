@@ -4,7 +4,8 @@ Every Hermes import needed for that lives here.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Tuple, Union
+from collections.abc import Callable
+from typing import Any
 
 MANUAL = "openai"
 """``embedding.provider`` value meaning: use ``base_url`` + ``api_key_env``."""
@@ -14,11 +15,11 @@ def is_manual(ref: str | None) -> bool:
     return str(ref or "").strip().lower() in ("", "openai", "manual")
 
 
-def _key(entry: Dict[str, Any]) -> str:
+def _key(entry: dict[str, Any]) -> str:
     return str(entry.get("provider_key") or entry.get("name") or "").strip().lower()
 
 
-def _entries() -> List[Dict[str, Any]]:
+def _entries() -> list[dict[str, Any]]:
     try:
         from hermes_cli.config import get_compatible_custom_providers, load_config
     except ImportError:
@@ -46,11 +47,11 @@ def _command_token(command: str, label: str) -> Callable[[], str]:
     return build_command_token_provider(command, label)
 
 
-def provider_names() -> List[str]:
+def provider_names() -> list[str]:
     return [_key(entry) for entry in _entries()]
 
 
-def choices(current: str | None = None) -> List[str]:
+def choices(current: str | None = None) -> list[str]:
     """Select values: manual, every provider, plus ``current`` if it no longer exists."""
     values = [MANUAL, *provider_names()]
     if current and not is_manual(current) and current not in values:
@@ -58,7 +59,7 @@ def choices(current: str | None = None) -> List[str]:
     return values
 
 
-def resolve(ref: str) -> Tuple[str, Union[str, Callable[[], str]]]:
+def resolve(ref: str) -> tuple[str, str | Callable[[], str]]:
     """``(base_url, api_key)`` for a named provider. Never falls back to another endpoint."""
     wanted = ref.strip().lower().removeprefix("custom:")
     entry = next(

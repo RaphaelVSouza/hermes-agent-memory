@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 Changes in the local working tree, not a released version:
 
+- Select the embedding endpoint from Hermes providers: (Desktop panel, setup wizard, hermes lancedb-memory embedding). post_setup no longer resets embedding settings.
+
 - Relax OpenAI, requests, and botocore dependency floors while limiting upgrades to their current major versions, improving compatibility with Hermes dependency pins.
 
 - Rename the provider and configuration block to `lancedb-memory`. Tool names and the `lancedb/` database directory remain unchanged. Warn about a legacy-only settings block without migrating it.

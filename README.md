@@ -245,7 +245,17 @@ plugins:
       api_key_env: OLLAMA_API_KEY      # any value works for local Ollama
 ```
 
-Changing the embedding model (or its dimension) against an existing store requires recreating the table — the plugin fails loudly on a dim mismatch rather than silently returning nothing.
+### Selecting an embedding provider
+
+Choose an enabled Hermes `providers:` entry and model through the setup wizard, the Desktop panel, or the CLI:
+
+```sh
+hermes lancedb-memory embedding --provider <name> --model <id> --test
+```
+
+`--test` sends an embedding request to the chosen endpoint. Desktop provider options refresh after a restart. Named entries provide the endpoint URL and credential; their `extra_headers` and TLS settings are not applied.
+
+When changing embedding models, move `<home>/lancedb` aside to start a new store. A dimension mismatch fails loudly, but different models with the same dimension cannot be detected and may produce incompatible vectors.
 
 ### Knob-by-knob
 
@@ -260,7 +270,7 @@ Changing the embedding model (or its dimension) against an existing store requir
 | | `rerank_top_n` | `50` | `cross-encoder` only. Enforced as `max(rerank_top_n, top_k)` so you never fetch fewer than you return. |
 | `extraction` | `enabled` | `true` | Set `false` to skip the auxiliary LLM call. |
 | | `min_turns` | `3` | Skip extraction when the user has spoken fewer than N turns. |
-| `embedding` | `provider` | `openai` | Label; currently always selects the OpenAI-compatible client. The actual endpoint is controlled by `base_url` / `api_key_env` below. |
+| `embedding` | `provider` | `openai` | `openai` uses `base_url` / `api_key_env` below; a Hermes `providers:` name uses that entry's URL and credential. |
 | | `model` | `text-embedding-3-small` | 1536-dim for the default. Embedding dim must match the existing table: recreate the table if you change models (or dim) against an existing store — the plugin now fails loudly on a mismatch instead of silently returning nothing. |
 | | `base_url` | `null` | `null` = OpenAI's default endpoint. Set to any OpenAI-compatible embeddings endpoint — OpenRouter (`https://openrouter.ai/api/v1`), Nous, Together, vLLM, Ollama / LM Studio in OpenAI-compatible mode (e.g. `http://localhost:11434/v1`), or a self-hosted server. |
 | | `api_key_env` | `OPENAI_API_KEY` | Name of the environment variable holding the API key. Point it at a different var to keep your embedding key separate from `OPENAI_API_KEY`. |

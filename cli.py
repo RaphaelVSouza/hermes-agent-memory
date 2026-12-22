@@ -55,7 +55,7 @@ def _run(args) -> None:
 
         try:
             dim = len(embedder_from_config(after).embed_one("connection test"))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - any failure is the test result
             print(f"Embedding test failed: {describe_error(exc)}")
             raise SystemExit(1)
         print(f"Embedding test ok (dim {dim}).")
