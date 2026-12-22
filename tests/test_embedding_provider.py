@@ -149,3 +149,29 @@ def test_desktop_schema_lists_the_profile_providers(tmp_path):
     assert fields["embedding_provider"].kind == "select"
     assert [o.value for o in fields["embedding_provider"].options] == ["openai", "a"]
     assert set(fields) == {"embedding_provider", "embedding_model", "retrieval_mode", "reranker_type"}
+
+
+def _run_cli(*argv):
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    _mod("cli").register_cli(parser)
+    args = parser.parse_args(list(argv))
+    args.func(args)
+
+
+def test_cli_sets_provider_and_model_without_a_prompt(providers, tmp_path, capsys):
+    _run_cli("embedding", "--provider", "local", "--model", "m-4")
+    assert (_saved(tmp_path)["provider"], _saved(tmp_path)["model"]) == ("local", "m-4")
+
+
+def test_cli_rejects_an_unknown_provider(providers, tmp_path, capsys):
+    with pytest.raises(SystemExit) as exc:
+        _run_cli("embedding", "--provider", "nope")
+    assert exc.value.code == 2
+    assert not (tmp_path / "config.yaml").exists()
+
+
+def test_cli_lists_choices(providers, capsys):
+    _run_cli("embedding", "--list")
+    assert capsys.readouterr().out.split() == ["openai", "cf-gateway", "local"]
