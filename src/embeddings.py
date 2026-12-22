@@ -36,6 +36,15 @@ _KNOWN_DIMS = {
 _MAX_BATCH = 100
 
 
+def _read_secret(name: str) -> str | None:
+    """Profile-scoped credential lookup; plain env outside Hermes."""
+    try:
+        from agent.secret_scope import get_secret
+    except ImportError:
+        return os.environ.get(name)
+    return get_secret(name)
+
+
 class OpenAICompatibleEmbedder:
     """Lazy wrapper around an OpenAI-compatible embeddings API.
 
@@ -66,6 +75,9 @@ class OpenAICompatibleEmbedder:
         self.max_batch = int(max_batch) if max_batch else _MAX_BATCH
         # Known offline; falls back to a one-shot probe for unknown models.
         self._dim: int | None = dimensions or _KNOWN_DIMS.get(self.model_name)
+        # Resolved here, inside the caller's profile scope: the client may be
+        # built later on a thread that has none.
+        self._api_key = _read_secret(self.api_key_env)
         self._client = None
         self._lock = threading.Lock()
 
@@ -87,12 +99,11 @@ class OpenAICompatibleEmbedder:
                     # bump from the default 2 so a transient 500 during a long
                     # ingest doesn't abort the whole run.
                     kwargs: Dict[str, Any] = {"max_retries": 6, "timeout": 60.0}
-                    # Pass the key explicitly when the configured env var is set;
-                    # otherwise let the SDK fall back to its own OPENAI_API_KEY
-                    # lookup (preserves the original default behavior).
-                    api_key = os.environ.get(self.api_key_env)
-                    if api_key:
-                        kwargs["api_key"] = api_key
+                    # No SDK fallback: it would send OPENAI_API_KEY to a custom
+                    # endpoint, or another profile's key.
+                    if not self._api_key:
+                        raise RuntimeError(f"{self.api_key_env} is not set for this profile")
+                    kwargs["api_key"] = self._api_key
                     if self.base_url:
                         kwargs["base_url"] = self.base_url
                     self._client = OpenAI(**kwargs)

@@ -203,3 +203,20 @@ def test_query_failure_is_reported_by_read(provider):
 
     assert "disk read failed" in out["error"]
     assert "not found" not in out["error"]
+
+
+def test_embedding_key_comes_from_the_profile_scope_without_sdk_fallback(monkeypatch):
+    scope = pytest.importorskip("agent.secret_scope")
+    embedder_cls = _mod("embeddings").OpenAICompatibleEmbedder
+    monkeypatch.delenv("LANCEDB_SCOPED_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "must-not-be-used")
+
+    token = scope.set_secret_scope({"LANCEDB_SCOPED_KEY": "scoped-value"})
+    try:
+        scoped = embedder_cls(api_key_env="LANCEDB_SCOPED_KEY")
+    finally:
+        scope.reset_secret_scope(token)
+    assert scoped.client.api_key == "scoped-value"
+
+    with pytest.raises(RuntimeError, match="LANCEDB_SCOPED_KEY is not set"):
+        embedder_cls(api_key_env="LANCEDB_SCOPED_KEY", base_url="http://127.0.0.1:1/v1").client
