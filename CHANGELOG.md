@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format is based on
 
 Changes in the local working tree, not a released version:
 
+- Relax OpenAI, requests, and botocore dependency floors while limiting upgrades to their current major versions, improving compatibility with Hermes dependency pins.
+
 - Rename the provider and configuration block to `lancedb-memory`. Tool names and the `lancedb/` database directory remain unchanged. Warn about a legacy-only settings block without migrating it.
 - Use structured `PluginLlm` extraction with task `lancedb_extraction` and a separate system prompt. Direct construction conflicts with host guidance; host-isolated extraction is a source-inspection concern, not a reproduced result.
 - Add configurable best-effort local secret redaction and sanitization on covered error paths, with dedicated tests.
