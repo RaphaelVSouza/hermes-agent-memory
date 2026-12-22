@@ -1,0 +1,62 @@
+"""Embedding endpoint selection from the Hermes ``providers:`` config."""
+from __future__ import annotations
+
+import importlib
+
+import pytest
+from test_memory_loop import _load_plugin
+
+ENTRIES = [
+    {"name": "CF Gateway", "provider_key": "cf-gateway",
+     "base_url": "https://gw.example/v1", "key_cmd": "print-key"},
+    {"name": "local", "provider_key": "local",
+     "base_url": "http://127.0.0.1:1/v1", "key_env": "LOCAL_KEY"},
+]
+
+
+def _mod(name):
+    return importlib.import_module(f"{_load_plugin().__name__}.{name}")
+
+
+@pytest.fixture
+def providers(monkeypatch, tmp_path):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    mod = _mod("src.providers")
+    monkeypatch.setattr(mod, "_entries", lambda: ENTRIES)
+    monkeypatch.setattr(mod, "_command_token", lambda cmd, label: lambda: f"token:{cmd}")
+    return mod
+
+
+def test_choices_list_manual_first_and_keep_a_stale_value(providers):
+    assert providers.choices() == ["openai", "cf-gateway", "local"]
+    assert providers.choices("gone")[-1] == "gone"
+
+
+def test_resolve_uses_key_cmd_as_a_token_callable(providers):
+    base_url, key = providers.resolve("cf-gateway")
+    assert base_url == "https://gw.example/v1"
+    assert key() == "token:print-key"
+
+
+def test_resolve_reads_key_env_and_accepts_custom_prefix(providers, monkeypatch):
+    monkeypatch.setattr(providers, "_read_secret", lambda name: f"value-of-{name}")
+    assert providers.resolve("custom:local")[1] == "value-of-LOCAL_KEY"
+
+
+@pytest.mark.parametrize("ref", ["nope", "local"])
+def test_resolve_fails_loudly(providers, monkeypatch, ref):
+    monkeypatch.setattr(providers, "_read_secret", lambda name: None)
+    with pytest.raises(RuntimeError):
+        providers.resolve(ref)
+
+
+def test_real_hermes_config_is_read_and_disabled_entries_hidden(monkeypatch, tmp_path):
+    pytest.importorskip("ruamel.yaml")
+    pytest.importorskip("hermes_cli.config")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "providers:\n  on-one:\n    base_url: https://a.example/v1\n    key_env: A_KEY\n"
+        "  off-one:\n    base_url: https://b.example/v1\n    enabled: false\n",
+        encoding="utf-8",
+    )
+    assert _mod("src.providers").provider_names() == ["on-one"]
