@@ -76,3 +76,22 @@ def test_unknown_provider_fails_on_use_and_never_reaches_openai(providers, monke
     embedder = _mod("src.embeddings").embedder_from_config({"provider": "nope", "model": "m"})
     with pytest.raises(RuntimeError, match="nope"):
         embedder.client
+
+
+def _saved(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    data = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+    return data["plugins"]["lancedb-memory"]["embedding"]
+
+
+def test_picker_saves_provider_and_model(providers, tmp_path):
+    picker = _mod("src.picker")
+    assert picker.pick(str(tmp_path), select=lambda *a, **k: 1, ask=lambda prompt: "m-1")
+    assert _saved(tmp_path)["provider"] == "cf-gateway"
+    assert _saved(tmp_path)["model"] == "m-1"
+
+
+def test_picker_cancel_writes_nothing(providers, tmp_path):
+    picker = _mod("src.picker")
+    assert not picker.pick(str(tmp_path), select=lambda *a, **k: -1, ask=lambda prompt: "x")
+    assert not (tmp_path / "config.yaml").exists()

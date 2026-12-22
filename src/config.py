@@ -117,3 +117,10 @@ def save_plugin_config(values: Dict[str, Any], hermes_home: str) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     with open(config_path, "w", encoding="utf-8") as f:
         yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=False)
+
+
+def save_embedding(hermes_home: str, provider: str, model: str) -> None:
+    """Persist the embedding provider and model, keeping every other setting."""
+    cfg = load_config()
+    cfg["embedding"] = {**(cfg.get("embedding") or {}), "provider": provider, "model": model}
+    save_plugin_config(cfg, hermes_home)
