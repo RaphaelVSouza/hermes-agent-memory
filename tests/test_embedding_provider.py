@@ -117,3 +117,35 @@ def test_write_config_fields_refuses_an_unknown_provider(providers, tmp_path):
     with pytest.raises(ValueError):
         provider.write_config_fields({"embedding_provider": "nope"}, str(tmp_path))
     assert not (tmp_path / "config.yaml").exists()
+
+
+def _schema(path):
+    import importlib.util
+    import sys
+
+    pytest.importorskip("plugins.memory.config_schema")
+    spec = importlib.util.spec_from_file_location("lmem_schema_under_test", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.CONFIG_SCHEMA
+
+
+def test_desktop_schema_lists_the_profile_providers(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    target = tmp_path / "plugins" / "lancedb-memory"
+    target.mkdir(parents=True)
+    shutil.copy(Path(__file__).resolve().parents[1] / "config_schema.py", target)
+    (tmp_path / "config.yaml").write_text(
+        "providers:\n  a:\n    base_url: https://a.example/v1\n"
+        "  b:\n    base_url: https://b.example/v1\n    enabled: false\n",
+        encoding="utf-8",
+    )
+    schema = _schema(target / "config_schema.py")
+    fields = {f.key: f for f in schema.fields}
+    assert schema.name == "lancedb-memory" and schema.storage == "provider"
+    assert fields["embedding_provider"].kind == "select"
+    assert [o.value for o in fields["embedding_provider"].options] == ["openai", "a"]
+    assert set(fields) == {"embedding_provider", "embedding_model", "retrieval_mode", "reranker_type"}
