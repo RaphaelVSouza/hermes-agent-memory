@@ -50,6 +50,16 @@ _BUILTIN_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
         ),
         "[REDACTED:api_key]",
     ),
+    (
+        # A key another layer already masked (``sk-abc...wxyz``) still leaks
+        # its head and tail.
+        "masked_api_key",
+        re.compile(
+            r"(?<![A-Za-z0-9])(?:sk-|AIza|gh[pousr]_|xox[abprs]-|AKIA)"
+            r"[A-Za-z0-9_-]{0,6}\.\.\.[A-Za-z0-9_-]{4}(?![A-Za-z0-9_-])"
+        ),
+        "[REDACTED:api_key]",
+    ),
 )
 
 

@@ -220,3 +220,14 @@ def test_embedding_key_comes_from_the_profile_scope_without_sdk_fallback(monkeyp
 
     with pytest.raises(RuntimeError, match="LANCEDB_SCOPED_KEY is not set"):
         _ = embedder_cls(api_key_env="LANCEDB_SCOPED_KEY", base_url="http://127.0.0.1:1/v1").client
+
+
+@pytest.mark.parametrize("masked", ["sk-a1B...i9J0", "sk-p...7890", "ghp_ab...wxyz", "AIzaSy...Qx_9"])
+def test_already_masked_keys_are_removed_entirely(masked):
+    redactor = _mod("redaction").Redactor()
+    assert redactor.redact(f"Dummy key {masked}.") == "Dummy key [REDACTED:api_key]."
+
+
+def test_ellipsis_in_ordinary_text_is_preserved():
+    text = "Run sk-... then wait...done; the range is abc...wxyz and task-ab...cdef."
+    assert _mod("redaction").Redactor().redact(text) == text
