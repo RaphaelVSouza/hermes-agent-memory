@@ -45,7 +45,7 @@ def _run(args) -> None:
             return
 
     after = load_config().get("embedding") or {}
-    changed = (before.get("provider"), before.get("model")) != (after.get("provider"), after.get("model"))
+    changed = before.get("model") != after.get("model")
     if changed and (Path(home) / "lancedb").exists():
         print(f"Note: stored vectors came from the previous model. Move {Path(home) / 'lancedb'} aside")
         print("before using a different model.")

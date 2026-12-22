@@ -70,6 +70,7 @@ class OpenAICompatibleEmbedder:
         max_batch: int | None = None,
         api_key: str | Callable[[], str] | None = None,
         credential_error: str | None = None,
+        credential_source: str | None = None,
     ) -> None:
         self.model_name = model_name or DEFAULT_MODEL
         self.base_url = base_url or None
@@ -84,6 +85,7 @@ class OpenAICompatibleEmbedder:
             api_key = _read_secret(self.api_key_env)
         self._api_key = api_key
         self._credential_error = credential_error
+        self._credential_source = credential_source or self.api_key_env
         self._client = None
         self._lock = threading.Lock()
 
@@ -96,10 +98,10 @@ class OpenAICompatibleEmbedder:
 
                     logger.info(
                         "creating OpenAI-compatible client for embeddings "
-                        "(model=%s, base_url=%s, api_key_env=%s)",
+                        "(model=%s, base_url=%s, credential=%s)",
                         self.model_name,
                         self.base_url or "default",
-                        self.api_key_env,
+                        self._credential_source,
                     )
                     # The SDK retries 408/409/429/5xx with exponential backoff;
                     # bump from the default 2 so a transient 500 during a long
@@ -179,4 +181,5 @@ def embedder_from_config(embedding_cfg: Dict[str, Any] | None) -> OpenAICompatib
         max_batch=cfg.get("max_batch"),
         api_key=api_key,
         credential_error=error,
+        credential_source=f"provider {ref}" if api_key is not None else None,
     )

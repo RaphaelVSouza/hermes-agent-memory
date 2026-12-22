@@ -234,3 +234,20 @@ def test_cli_rejects_an_unknown_provider(providers, tmp_path, capsys):
 def test_cli_lists_choices(providers, capsys):
     _run_cli("embedding", "--list")
     assert capsys.readouterr().out.split() == ["openai", "cf-gateway", "local"]
+
+
+def test_cli_warns_about_stored_vectors_only_when_the_model_changes(providers, tmp_path, capsys):
+    (tmp_path / "lancedb").mkdir()
+    _run_cli("embedding", "--provider", "local")
+    assert "Move" not in capsys.readouterr().out
+    _run_cli("embedding", "--model", "another-model")
+    assert "Move" in capsys.readouterr().out
+
+
+def test_client_log_names_the_provider_as_the_credential_source(providers, caplog):
+    embedder = _mod("src.embeddings").embedder_from_config({"provider": "cf-gateway", "model": "m"})
+    with caplog.at_level("INFO"):
+        _ = embedder.client
+    assert "credential=provider cf-gateway" in caplog.text
+    assert "api_key_env" not in caplog.text
+    assert "token:print-key" not in caplog.text

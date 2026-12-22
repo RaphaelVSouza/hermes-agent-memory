@@ -26,6 +26,17 @@ Setup writes `memory.provider: lancedb-memory` and plugin settings under `plugin
 download, but you must set `OPENAI_API_KEY` (in your environment or
 `~/.hermes/.env`).
 
+## Using a Hermes provider for embeddings
+
+Instead of `OPENAI_API_KEY`, you can pick any entry from `providers:` in your
+config. Its URL and credential are used:
+
+```
+hermes lancedb-memory embedding --provider <name> --model <id> --test
+```
+
+The same choice is offered by `hermes memory setup` and the Desktop plugin panel.
+
 ## Optional
 
 All settings live in `~/.hermes/config.yaml`. The plugin ships a
