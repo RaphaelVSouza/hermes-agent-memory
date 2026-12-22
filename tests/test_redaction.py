@@ -219,4 +219,4 @@ def test_embedding_key_comes_from_the_profile_scope_without_sdk_fallback(monkeyp
     assert scoped.client.api_key == "scoped-value"
 
     with pytest.raises(RuntimeError, match="LANCEDB_SCOPED_KEY is not set"):
-        embedder_cls(api_key_env="LANCEDB_SCOPED_KEY", base_url="http://127.0.0.1:1/v1").client
+        _ = embedder_cls(api_key_env="LANCEDB_SCOPED_KEY", base_url="http://127.0.0.1:1/v1").client

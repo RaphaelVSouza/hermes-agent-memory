@@ -11,6 +11,7 @@ Changes in the local working tree, not a released version:
 - Rename the provider and configuration block to `lancedb-memory`. Tool names and the `lancedb/` database directory remain unchanged. Warn about a legacy-only settings block without migrating it.
 - Use structured `PluginLlm` extraction with task `lancedb_extraction` and a separate system prompt. Direct construction conflicts with host guidance; host-isolated extraction is a source-inspection concern, not a reproduced result.
 - Add configurable best-effort local secret redaction and sanitization on covered error paths, with dedicated tests.
+- Resolve the embedding key through the Hermes profile secret scope. A missing key is now an error: there is no SDK fallback to `OPENAI_API_KEY`, which could reach a custom endpoint.
 - Surface read failures, request immediate LanceDB read consistency, and keep the background writer alive after a failed batch. Failed queued rows are lost without writer-level retry.
 - Correct cross-encoder query handling and rebuild the query after reranker failure; warn on degraded retrieval.
 
