@@ -7,7 +7,9 @@ from typing import Any, Dict, List
 
 from agent.memory_provider import MemoryProvider
 
+from . import providers
 from .config import DEFAULTS, load_config, save_plugin_config
+from .picker import pick
 from .embeddings import OpenAICompatibleEmbedder, embedder_from_config
 from .extraction import extract
 from .redaction import Redactor, describe_error
@@ -230,7 +232,21 @@ class LanceDBMemoryProvider(MemoryProvider):
 
     def get_config_schema(self) -> List[Dict[str, Any]]:
         reranker_cfg = self._config.get("retrieval", {}).get("reranker", {}) or {}
+        embedding_cfg = self._config.get("embedding", {}) or {}
+        current = embedding_cfg.get("provider")
+        current = providers.MANUAL if providers.is_manual(current) else current
         return [
+            {
+                "key": "embedding_provider",
+                "description": "Embedding provider (a `providers:` name, or openai = manual base_url)",
+                "default": current,
+                "choices": providers.choices(current),
+            },
+            {
+                "key": "embedding_model",
+                "description": "Embedding model id",
+                "default": embedding_cfg.get("model"),
+            },
             {
                 "key": "retrieval_mode",
                 "description": "Default recall mode",
@@ -246,12 +262,27 @@ class LanceDBMemoryProvider(MemoryProvider):
         ]
 
     def save_config(self, values: Dict[str, Any], hermes_home: str) -> None:
-        cfg = dict(self._config)
+        cfg = load_config()
         if values.get("retrieval_mode"):
             cfg.setdefault("retrieval", {})["mode"] = values["retrieval_mode"]
         if values.get("reranker_type"):
             cfg.setdefault("retrieval", {}).setdefault("reranker", {})["type"] = values["reranker_type"]
+        for key, target in (("embedding_provider", "provider"), ("embedding_model", "model")):
+            if values.get(key):
+                cfg["embedding"] = {**(cfg.get("embedding") or {}), target: values[key]}
         save_plugin_config(cfg, hermes_home)
+        self._config = cfg
+
+    def read_config_fields(self, hermes_home: str) -> Dict[str, Any]:
+        self._config = load_config()
+        values = {f["key"]: f["default"] for f in self.get_config_schema()}
+        return {"values": values, "placeholders": {}}
+
+    def write_config_fields(self, values: Dict[str, Any], hermes_home: str) -> None:
+        chosen = values.get("embedding_provider")
+        if chosen and not providers.is_manual(chosen) and chosen not in providers.provider_names():
+            raise ValueError(f"unknown embedding provider: {chosen}")
+        self.save_config({k: v for k, v in values.items() if v}, hermes_home)
 
     def post_setup(self, hermes_home: str, config: Dict[str, Any]) -> None:
         import sys
@@ -271,9 +302,11 @@ class LanceDBMemoryProvider(MemoryProvider):
             config["memory"] = {}
         config["memory"]["provider"] = "lancedb-memory"
         save_config(config)
-        save_plugin_config(DEFAULTS, hermes_home)
+        save_plugin_config(load_config(), hermes_home)
+        if sys.stdin.isatty():
+            pick(hermes_home)
 
-        embedding_cfg = DEFAULTS.get("embedding", {})
+        embedding_cfg = load_config().get("embedding", {})
         api_key_env = embedding_cfg.get("api_key_env") or "OPENAI_API_KEY"
         try:
             dim = embedder_from_config(embedding_cfg).warm()
@@ -281,7 +314,12 @@ class LanceDBMemoryProvider(MemoryProvider):
         except Exception as exc:
             print("\n  ✓ LanceDB memory configured")
             print(f"  ⚠ Embedding model warmup failed: {describe_error(exc)}")
-            print(f"  Re-run setup or start a chat once {api_key_env} is set.")
+            hint = (
+                f"once {api_key_env} is set"
+                if providers.is_manual(embedding_cfg.get("provider"))
+                else "after fixing the selected provider"
+            )
+            print(f"  Re-run setup or start a chat {hint}.")
         print("  Start a new session to activate.\n")
 
     def recall(

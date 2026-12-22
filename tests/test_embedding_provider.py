@@ -95,3 +95,25 @@ def test_picker_cancel_writes_nothing(providers, tmp_path):
     picker = _mod("src.picker")
     assert not picker.pick(str(tmp_path), select=lambda *a, **k: -1, ask=lambda prompt: "x")
     assert not (tmp_path / "config.yaml").exists()
+
+
+def test_schema_offers_providers_as_a_select_with_the_current_value(providers):
+    provider = _load_plugin().LanceDBMemoryProvider()
+    provider._config["embedding"].update(provider="local", model="m-2")
+    fields = {f["key"]: f for f in provider.get_config_schema()}
+    assert fields["embedding_provider"]["choices"] == ["openai", "cf-gateway", "local"]
+    assert fields["embedding_provider"]["default"] == "local"
+    assert fields["embedding_model"]["default"] == "m-2"
+
+
+def test_save_config_persists_the_embedding_choice(providers, tmp_path):
+    provider = _load_plugin().LanceDBMemoryProvider()
+    provider.save_config({"embedding_provider": "local", "embedding_model": "m-3"}, str(tmp_path))
+    assert (_saved(tmp_path)["provider"], _saved(tmp_path)["model"]) == ("local", "m-3")
+
+
+def test_write_config_fields_refuses_an_unknown_provider(providers, tmp_path):
+    provider = _load_plugin().LanceDBMemoryProvider()
+    with pytest.raises(ValueError):
+        provider.write_config_fields({"embedding_provider": "nope"}, str(tmp_path))
+    assert not (tmp_path / "config.yaml").exists()
