@@ -60,3 +60,19 @@ def test_real_hermes_config_is_read_and_disabled_entries_hidden(monkeypatch, tmp
         encoding="utf-8",
     )
     assert _mod("src.providers").provider_names() == ["on-one"]
+
+
+def test_embedder_takes_endpoint_and_token_from_the_named_provider(providers):
+    embedder = _mod("src.embeddings").embedder_from_config(
+        {"provider": "cf-gateway", "model": "m", "base_url": "https://ignored/v1"}
+    )
+    assert embedder.base_url == "https://gw.example/v1"
+    client = embedder.client
+    assert str(client.base_url).startswith("https://gw.example/v1")
+
+
+def test_unknown_provider_fails_on_use_and_never_reaches_openai(providers, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
+    embedder = _mod("src.embeddings").embedder_from_config({"provider": "nope", "model": "m"})
+    with pytest.raises(RuntimeError, match="nope"):
+        embedder.client

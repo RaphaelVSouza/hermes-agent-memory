@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import os
 import threading
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,8 @@ class OpenAICompatibleEmbedder:
         api_key_env: str = DEFAULT_API_KEY_ENV,
         dimensions: int | None = None,
         max_batch: int | None = None,
+        api_key: str | Callable[[], str] | None = None,
+        credential_error: str | None = None,
     ) -> None:
         self.model_name = model_name or DEFAULT_MODEL
         self.base_url = base_url or None
@@ -77,7 +79,10 @@ class OpenAICompatibleEmbedder:
         self._dim: int | None = dimensions or _KNOWN_DIMS.get(self.model_name)
         # Resolved here, inside the caller's profile scope: the client may be
         # built later on a thread that has none.
-        self._api_key = _read_secret(self.api_key_env)
+        if api_key is None and credential_error is None:
+            api_key = _read_secret(self.api_key_env)
+        self._api_key = api_key
+        self._credential_error = credential_error
         self._client = None
         self._lock = threading.Lock()
 
@@ -101,6 +106,8 @@ class OpenAICompatibleEmbedder:
                     kwargs: Dict[str, Any] = {"max_retries": 6, "timeout": 60.0}
                     # No SDK fallback: it would send OPENAI_API_KEY to a custom
                     # endpoint, or another profile's key.
+                    if self._credential_error:
+                        raise RuntimeError(self._credential_error)
                     if not self._api_key:
                         raise RuntimeError(f"{self.api_key_env} is not set for this profile")
                     kwargs["api_key"] = self._api_key
@@ -150,10 +157,23 @@ def embedder_from_config(embedding_cfg: Dict[str, Any] | None) -> OpenAICompatib
     provider, setup warmup, and the benchmark so they can't drift.
     """
     cfg = embedding_cfg or {}
+    base_url = cfg.get("base_url") or None
+    api_key = None
+    error = None
+    ref = str(cfg.get("provider") or "").strip()
+    if ref.lower() not in ("", "openai", "manual"):
+        from .providers import resolve
+
+        try:
+            base_url, api_key = resolve(ref)
+        except RuntimeError as exc:
+            base_url, error = None, str(exc)
     return OpenAICompatibleEmbedder(
         cfg.get("model", DEFAULT_MODEL),
-        base_url=cfg.get("base_url") or None,
+        base_url=base_url,
         api_key_env=cfg.get("api_key_env") or DEFAULT_API_KEY_ENV,
         dimensions=cfg.get("dimensions"),
         max_batch=cfg.get("max_batch"),
+        api_key=api_key,
+        credential_error=error,
     )
