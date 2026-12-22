@@ -14,6 +14,11 @@ from plugins.memory.config_schema import (
 )
 
 
+def _provider_name(name) -> str:
+    value = str(name).strip().lower()
+    return f"custom:{value}" if value in ("openai", "manual") else value
+
+
 def _provider_values() -> list[str]:
     """Return manual and profile providers as read when the panel first loads."""
     values = ["openai"]
@@ -23,9 +28,9 @@ def _provider_values() -> list[str]:
         for name, entry in (config.get("providers") or {}).items():
             enabled = str((entry or {}).get("enabled", True)).lower()
             if enabled not in ("false", "0", "no", "off"):
-                values.append(str(name).strip().lower())
+                values.append(_provider_name(name))
         for entry in config.get("custom_providers") or []:
-            values.append(str(entry.get("name", "")).strip().lower())
+            values.append(_provider_name(entry.get("name", "")))
         current = config.get("plugins", {}).get("lancedb-memory", {}).get("embedding", {})
         if current.get("provider") not in (None, "", "manual"):
             values.append(current["provider"])
@@ -45,7 +50,9 @@ CONFIG_SCHEMA = ProviderConfigSchema(
     fields=(
         ProviderField(
             key="embedding_provider", label="Embedding provider", kind=KIND_SELECT,
-            default="openai", options=_options(_provider_values()), inline=True,
+            default="__keep__",
+            options=(ProviderFieldOption(value="__keep__", label="Keep current setting"), *_options(_provider_values())),
+            inline=True,
             description="A name from `providers:`, or openai = base_url/api_key_env in config.yaml.",
         ),
         ProviderField(

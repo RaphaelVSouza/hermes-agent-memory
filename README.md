@@ -253,7 +253,7 @@ Choose an enabled Hermes `providers:` entry and model through the setup wizard, 
 hermes lancedb-memory embedding --provider <name> --model <id> --test
 ```
 
-`--test` sends an embedding request to the chosen endpoint. Desktop provider options refresh after a restart. Named entries provide the endpoint URL and credential; their `extra_headers` and TLS settings are not applied.
+`--test` sends an embedding request to the chosen endpoint. The Desktop option list is read once per backend start and only when the plugin is installed under `<hermes_home>/plugins/`; “Keep current setting” leaves the stored provider untouched. Named entries provide the endpoint URL and credential; their `extra_headers` and TLS settings are not applied.
 
 When changing embedding models, move `<home>/lancedb` aside to start a new store. A dimension mismatch fails loudly, but different models with the same dimension cannot be detected and may produce incompatible vectors.
 

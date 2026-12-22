@@ -169,6 +169,8 @@ def embedder_from_config(embedding_cfg: Dict[str, Any] | None) -> OpenAICompatib
             base_url, api_key = resolve(ref)
         except RuntimeError as exc:
             base_url, error = None, str(exc)
+        except Exception as exc:  # noqa: BLE001 - defer failures without exposing exception details
+            base_url, error = None, f"embedding provider {ref!r} failed: {type(exc).__name__}"
     return OpenAICompatibleEmbedder(
         cfg.get("model", DEFAULT_MODEL),
         base_url=base_url,

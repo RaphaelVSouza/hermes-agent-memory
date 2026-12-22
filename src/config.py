@@ -122,5 +122,9 @@ def save_plugin_config(values: Dict[str, Any], hermes_home: str) -> None:
 def save_embedding(hermes_home: str, provider: str, model: str) -> None:
     """Persist the embedding provider and model, keeping every other setting."""
     cfg = load_config()
-    cfg["embedding"] = {**(cfg.get("embedding") or {}), "provider": provider, "model": model}
+    cfg["embedding"] = {
+        **(cfg.get("embedding") or {}),
+        "provider": provider,
+        "model": model or DEFAULTS["embedding"]["model"],
+    }
     save_plugin_config(cfg, hermes_home)

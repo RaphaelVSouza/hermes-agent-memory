@@ -48,7 +48,8 @@ def _command_token(command: str, label: str) -> Callable[[], str]:
 
 
 def provider_names() -> list[str]:
-    return [_key(entry) for entry in _entries()]
+    names = [_key(entry) for entry in _entries()]
+    return [f"custom:{name}" if name in ("openai", "manual") else name for name in names]
 
 
 def choices(current: str | None = None) -> list[str]:
@@ -71,6 +72,8 @@ def resolve(ref: str) -> tuple[str, str | Callable[[], str]]:
             f"embedding.provider {ref!r} is not an enabled entry of `providers:` in config.yaml; "
             "run `hermes lancedb-memory embedding`"
         )
+    if not entry.get("base_url"):
+        raise RuntimeError(f"embedding provider {ref!r} has no base_url")
     if entry.get("key_cmd"):
         key = _command_token(entry["key_cmd"], wanted)
     elif entry.get("key_env"):

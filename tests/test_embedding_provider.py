@@ -147,8 +147,67 @@ def test_desktop_schema_lists_the_profile_providers(tmp_path):
     fields = {f.key: f for f in schema.fields}
     assert schema.name == "lancedb-memory" and schema.storage == "provider"
     assert fields["embedding_provider"].kind == "select"
-    assert [o.value for o in fields["embedding_provider"].options] == ["openai", "a"]
+    field = fields["embedding_provider"]
+    assert field.default == "__keep__"
+    assert [o.value for o in field.options] == ["__keep__", "openai", "a"]
+    assert field.options[0].label == "Keep current setting"
     assert set(fields) == {"embedding_provider", "embedding_model", "retrieval_mode", "reranker_type"}
+
+
+def test_keep_current_preserves_stale_provider(providers, tmp_path):
+    provider = _load_plugin().LanceDBMemoryProvider()
+    provider.save_config({"embedding_provider": "gone"}, str(tmp_path))
+    provider.write_config_fields({"embedding_provider": "__keep__", "embedding_model": "new"}, str(tmp_path))
+    assert _saved(tmp_path)["provider"] == "gone"
+    assert _saved(tmp_path)["model"] == "new"
+
+
+def test_unexpected_resolver_error_is_safe_and_deferred(providers, monkeypatch):
+    def fail(ref):
+        raise ValueError("sensitive-detail")
+
+    monkeypatch.setattr(providers, "resolve", fail)
+    embedder = _mod("src.embeddings").embedder_from_config({"provider": "local"})
+    with pytest.raises(RuntimeError) as exc:
+        _ = embedder.client
+    assert "local" in str(exc.value) and "ValueError" in str(exc.value)
+    assert "sensitive-detail" not in str(exc.value)
+
+
+def test_missing_base_url_is_runtime_error(providers, monkeypatch):
+    monkeypatch.setattr(providers, "_entries", lambda: [{"name": "broken", "api_key": "placeholder"}])
+    with pytest.raises(RuntimeError, match="base_url"):
+        providers.resolve("broken")
+
+
+def test_reserved_names_are_available_as_custom_providers(providers, monkeypatch):
+    entries = [{"name": name, "base_url": "https://example.invalid/v1", "api_key": "placeholder"}
+               for name in ("openai", "manual")]
+    monkeypatch.setattr(providers, "_entries", lambda: entries)
+    assert providers.choices() == ["openai", "custom:openai", "custom:manual"]
+    for name in ("openai", "manual"):
+        assert providers.resolve(f"custom:{name}")[0] == "https://example.invalid/v1"
+
+
+def test_desktop_schema_prefixes_reserved_provider_names(tmp_path):
+    import shutil
+    from pathlib import Path
+
+    target = tmp_path / "plugins" / "lancedb-memory"
+    target.mkdir(parents=True)
+    shutil.copy(Path(__file__).resolve().parents[1] / "config_schema.py", target)
+    (tmp_path / "config.yaml").write_text(
+        "providers:\n  openai: {}\ncustom_providers:\n  - name: manual\n"
+        "plugins:\n  lancedb-memory:\n    embedding:\n      provider: stale\n", encoding="utf-8"
+    )
+    field = next(f for f in _schema(target / "config_schema.py").fields if f.key == "embedding_provider")
+    assert [o.value for o in field.options] == ["__keep__", "openai", "custom:openai", "custom:manual", "stale"]
+
+
+def test_save_embedding_uses_default_model_when_none(providers, tmp_path):
+    config = _mod("src.config")
+    config.save_embedding(str(tmp_path), "local", None)
+    assert _saved(tmp_path)["model"] == config.DEFAULTS["embedding"]["model"]
 
 
 def _run_cli(*argv):

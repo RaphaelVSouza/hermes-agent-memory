@@ -279,6 +279,9 @@ class LanceDBMemoryProvider(MemoryProvider):
         return {"values": values, "placeholders": {}}
 
     def write_config_fields(self, values: dict[str, Any], hermes_home: str) -> None:
+        values = dict(values)
+        if values.get("embedding_provider") == "__keep__":
+            values.pop("embedding_provider")
         chosen = values.get("embedding_provider")
         if chosen and not providers.is_manual(chosen) and chosen not in providers.provider_names():
             raise ValueError(f"unknown embedding provider: {chosen}")
