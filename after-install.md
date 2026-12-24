@@ -21,7 +21,7 @@ hermes memory setup
 # pick "lancedb-memory" from the list
 ```
 
-Setup writes `memory.provider: lancedb-memory` and plugin settings under `plugins.lancedb-memory`. A legacy-only `plugins.lancedb` block triggers a warning and is ignored; it is not migrated automatically. Embeddings use OpenAI
+Setup writes `memory.provider: lancedb-memory` and only the settings you choose under `plugins.lancedb-memory`. A legacy-only `plugins.lancedb` block triggers a warning and is ignored; it is not migrated automatically. Embeddings use OpenAI
 `text-embedding-3-small` (1536-dim) via the API — there's no local model to
 download, but you must set `OPENAI_API_KEY` (in your environment or
 `~/.hermes/.env`).

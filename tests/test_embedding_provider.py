@@ -27,6 +27,12 @@ def providers(monkeypatch, tmp_path):
     return mod
 
 
+@pytest.fixture
+def host_writer():
+    """The Hermes config writer needs ruamel.yaml, which this repo does not install."""
+    pytest.importorskip("ruamel.yaml")
+
+
 def test_choices_list_manual_first_and_keep_a_stale_value(providers):
     assert providers.choices() == ["openai", "cf-gateway", "local"]
     assert providers.choices("gone")[-1] == "gone"
@@ -84,6 +90,7 @@ def _saved(tmp_path):
     return data["plugins"]["lancedb-memory"]["embedding"]
 
 
+@pytest.mark.usefixtures("host_writer")
 def test_picker_saves_provider_and_model(providers, tmp_path):
     picker = _mod("src.picker")
     assert picker.pick(str(tmp_path), select=lambda *a, **k: 1, ask=lambda prompt: "m-1")
@@ -106,6 +113,7 @@ def test_schema_offers_providers_as_a_select_with_the_current_value(providers):
     assert fields["embedding_model"]["default"] == "m-2"
 
 
+@pytest.mark.usefixtures("host_writer")
 def test_save_config_persists_the_embedding_choice(providers, tmp_path):
     provider = _load_plugin().LanceDBMemoryProvider()
     provider.save_config({"embedding_provider": "local", "embedding_model": "m-3"}, str(tmp_path))
@@ -154,6 +162,7 @@ def test_desktop_schema_lists_the_profile_providers(tmp_path):
     assert set(fields) == {"embedding_provider", "embedding_model", "retrieval_mode", "reranker_type"}
 
 
+@pytest.mark.usefixtures("host_writer")
 def test_keep_current_preserves_stale_provider(providers, tmp_path):
     provider = _load_plugin().LanceDBMemoryProvider()
     provider.save_config({"embedding_provider": "gone"}, str(tmp_path))
@@ -204,6 +213,7 @@ def test_desktop_schema_prefixes_reserved_provider_names(tmp_path):
     assert [o.value for o in field.options] == ["__keep__", "openai", "custom:openai", "custom:manual", "stale"]
 
 
+@pytest.mark.usefixtures("host_writer")
 def test_save_embedding_uses_default_model_when_none(providers, tmp_path):
     config = _mod("src.config")
     config.save_embedding(str(tmp_path), "local", None)
@@ -219,6 +229,7 @@ def _run_cli(*argv):
     args.func(args)
 
 
+@pytest.mark.usefixtures("host_writer")
 def test_cli_sets_provider_and_model_without_a_prompt(providers, tmp_path, capsys):
     _run_cli("embedding", "--provider", "local", "--model", "m-4")
     assert (_saved(tmp_path)["provider"], _saved(tmp_path)["model"]) == ("local", "m-4")
@@ -236,6 +247,7 @@ def test_cli_lists_choices(providers, capsys):
     assert capsys.readouterr().out.split() == ["openai", "cf-gateway", "local"]
 
 
+@pytest.mark.usefixtures("host_writer")
 def test_cli_warns_about_stored_vectors_only_when_the_model_changes(providers, tmp_path, capsys):
     (tmp_path / "lancedb").mkdir()
     _run_cli("embedding", "--provider", "local")

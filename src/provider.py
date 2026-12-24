@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 from agent.memory_provider import MemoryProvider, spawn_context_thread
 
 from . import providers
-from .config import DEFAULTS, load_config, save_plugin_config
+from .config import DEFAULTS, _deep_merge, load_config, save_plugin_config
 from .embeddings import OpenAICompatibleEmbedder, embedder_from_config
 from .extraction import extract
 from .picker import pick
@@ -275,16 +275,18 @@ class LanceDBMemoryProvider(MemoryProvider):
         ]
 
     def save_config(self, values: Dict[str, Any], hermes_home: str) -> None:
-        cfg = load_config()
+        partial: Dict[str, Any] = {}
         if values.get("retrieval_mode"):
-            cfg.setdefault("retrieval", {})["mode"] = values["retrieval_mode"]
+            partial.setdefault("retrieval", {})["mode"] = values["retrieval_mode"]
         if values.get("reranker_type"):
-            cfg.setdefault("retrieval", {}).setdefault("reranker", {})["type"] = values["reranker_type"]
+            partial.setdefault("retrieval", {}).setdefault("reranker", {})["type"] = values["reranker_type"]
         for key, target in (("embedding_provider", "provider"), ("embedding_model", "model")):
             if values.get(key):
-                cfg["embedding"] = {**(cfg.get("embedding") or {}), target: values[key]}
-        save_plugin_config(cfg, hermes_home)
-        self._config = cfg
+                partial.setdefault("embedding", {})[target] = values[key]
+        if not partial:
+            return
+        save_plugin_config(partial, hermes_home)
+        self._config = _deep_merge(load_config(), partial)
 
     def read_config_fields(self, hermes_home: str) -> dict[str, Any]:
         self._config = load_config()
@@ -318,7 +320,6 @@ class LanceDBMemoryProvider(MemoryProvider):
             config["memory"] = {}
         config["memory"]["provider"] = "lancedb-memory"
         save_config(config)
-        save_plugin_config(load_config(), hermes_home)
         if sys.stdin.isatty():
             pick(hermes_home)
 

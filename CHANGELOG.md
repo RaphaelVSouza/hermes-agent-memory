@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 Changes in the local working tree, not a released version:
 
+- Write `config.yaml` through the Hermes config writer: atomic, comment-preserving, and limited to the settings you chose. Setup no longer copies the plugin defaults; blocks that already contain them are left as they are.
 - Write rows still queued when the provider shuts down, and warn about rows that arrive later or a writer that does not finish in time.
 - Drop a pending prefetch when the user, workspace, or conversation changes, so it cannot reach another user.
 - Run the prefetch, writer, and compaction threads in the host context, so they keep the active profile.

@@ -24,7 +24,7 @@ This repo's primary purpose is the **LanceDB memory plugin**. The benchmark is a
 |---|---|
 | `__init__.py` | Thin entry point — Hermes loads this; it re-exports the provider from `src/` and defines `register()`. |
 | `plugin.yaml` | Hermes plugin manifest (name, hooks). |
-| `src/` | **The plugin** — `provider.py`, `store.py`, `retrieval.py`, `config.py`, `embeddings.py`, `extraction.py`, `tools.py`, and `default_config.yaml` (the single source of defaults, copied into `~/.hermes/config.yaml`). |
+| `src/` | **The plugin** — `provider.py`, `store.py`, `retrieval.py`, `config.py`, `embeddings.py`, `extraction.py`, `tools.py`, and `default_config.yaml` (the single source of defaults; `~/.hermes/config.yaml` holds only your overrides). |
 | `benchmarks/` | **Benchmark only** (LongMemEval harness). Never imported by the plugin. |
 | `tests/` | Test suite. |
 
@@ -101,7 +101,7 @@ hermes memory setup
 # pick "lancedb-memory"
 ```
 
-This writes `memory.provider: lancedb-memory` into `~/.hermes/config.yaml` and writes the plugin defaults under `plugins.lancedb-memory`. Embeddings use OpenAI `text-embedding-3-small` (1536-dim) via the API — there's no local model to download, but `OPENAI_API_KEY` must be set.
+This writes `memory.provider: lancedb-memory` into `~/.hermes/config.yaml`; under `plugins.lancedb-memory` it saves only the settings you choose, and everything else follows the plugin defaults. Embeddings use OpenAI `text-embedding-3-small` (1536-dim) via the API — there's no local model to download, but `OPENAI_API_KEY` must be set.
 
 ```sh
 # ✓ LanceDB memory configured (embedding dim: 1536)

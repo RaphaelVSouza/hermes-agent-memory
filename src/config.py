@@ -76,18 +76,14 @@ def load_config() -> Dict[str, Any]:
     where the hermes_* modules aren't importable) or when no config.yaml exists.
     """
     try:
-        from hermes_cli.config import cfg_get
+        from hermes_cli.config import cfg_get, read_user_config_raw
         from hermes_constants import get_hermes_home
     except ImportError:
         return copy.deepcopy(DEFAULTS)
 
     config_path = get_hermes_home() / "config.yaml"
-    if not config_path.exists():
-        return copy.deepcopy(DEFAULTS)
-
     try:
-        with open(config_path, encoding="utf-8-sig") as f:
-            raw = yaml.safe_load(f) or {}
+        raw = read_user_config_raw(config_path)
         _warn_if_legacy_only(raw, config_path)
         user_cfg = cfg_get(raw, "plugins", "lancedb-memory", default={}) or {}
         return _deep_merge(DEFAULTS, user_cfg)
@@ -100,31 +96,35 @@ def load_config() -> Dict[str, Any]:
 
 
 def save_plugin_config(values: Dict[str, Any], hermes_home: str) -> None:
-    """Write LanceDB plugin config under plugins.lancedb-memory in config.yaml."""
+    """Set only the given leaves under plugins.lancedb-memory in config.yaml.
+
+    Defaults are not written, so later default changes still reach the user. The host
+    store applies the keys in one locked, atomic write that leaves the rest of the file alone.
+    """
+    from hermes_cli.config import ConfigStore, require_readable_config_before_write
+
     config_path = Path(hermes_home) / "config.yaml"
+    node: Any = require_readable_config_before_write(config_path)
+    for key in ("plugins", _SLUG):
+        node = node.get(key)
+        if node is None:
+            break
+        if not isinstance(node, dict):
+            raise ValueError(f"config.yaml: '{key}' must be a mapping; nothing was written")  # noqa: TRY004
+    ConfigStore.for_path(config_path).patch_keys(set_keys=_leaves(values, f"plugins.{_SLUG}"))
 
-    existing: Dict[str, Any] = {}
-    if config_path.exists():
-        with open(config_path, encoding="utf-8-sig") as f:
-            existing = yaml.safe_load(f) or {}
-    if not isinstance(existing, dict):
-        existing = {}
 
-    merged_values = _deep_merge(DEFAULTS, values or {})
-    existing.setdefault("plugins", {})
-    existing["plugins"]["lancedb-memory"] = merged_values
-
-    config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(existing, f, default_flow_style=False, sort_keys=False)
+def _leaves(values: dict[str, Any], prefix: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in values.items():
+        path = f"{prefix}.{key}"
+        out.update(_leaves(value, path) if isinstance(value, dict) else {path: value})
+    return out
 
 
 def save_embedding(hermes_home: str, provider: str, model: str) -> None:
     """Persist the embedding provider and model, keeping every other setting."""
-    cfg = load_config()
-    cfg["embedding"] = {
-        **(cfg.get("embedding") or {}),
-        "provider": provider,
-        "model": model or DEFAULTS["embedding"]["model"],
-    }
-    save_plugin_config(cfg, hermes_home)
+    save_plugin_config(
+        {"embedding": {"provider": provider, "model": model or DEFAULTS["embedding"]["model"]}},
+        hermes_home,
+    )
