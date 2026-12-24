@@ -149,6 +149,7 @@ class LanceDBToolDispatcher:
             row["content_hash"],
             workspace=row.get("agent_workspace", ""),
             kind="fact",
+            user_id=self.provider._user_id,
         )
         if existing:
             return _json({"status": "exists", "id": existing.get("id"), "content": existing.get("content")})
@@ -159,14 +160,16 @@ class LanceDBToolDispatcher:
         memory_id = str(args.get("id") or "").strip()
         if not memory_id:
             return tool_error("id is required")
-        row = self.provider.store.get_by_id(memory_id)
+        row = self.provider.store.get_by_id(memory_id, user_id=self.provider._user_id)
         if not row:
             return tool_error(f"memory not found: {memory_id}")
         payload = {"memory": _format_result(row, include_full=True)}
         if args.get("include_provenance"):
             payload["provenance"] = [
                 _format_result(item, include_full=True)
-                for item in self.provider.store.get_by_ids(row.get("provenance_turn_ids") or [])
+                for item in self.provider.store.get_by_ids(
+                    row.get("provenance_turn_ids") or [], user_id=self.provider._user_id
+                )
             ]
         return _json(payload)
 
@@ -191,10 +194,10 @@ class LanceDBToolDispatcher:
             memory_id = str(args.get("id") or "").strip()
             if not memory_id:
                 return tool_error("id is required for delete")
-            row = self.provider.store.get_by_id(memory_id)
+            row = self.provider.store.get_by_id(memory_id, user_id=self.provider._user_id)
             if not row:
                 return tool_error(f"memory not found: {memory_id}")
-            self.provider.store.delete_by_id(memory_id)
+            self.provider.store.delete_by_id(memory_id, user_id=self.provider._user_id)
             return _json({"action": "delete", "deleted": _format_result(row, include_full=True)})
         return tool_error("action must be preview or delete")
 

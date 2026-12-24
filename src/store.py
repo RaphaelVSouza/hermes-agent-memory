@@ -10,6 +10,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
+from agent.memory_provider import spawn_context_thread
+
 from .embeddings import OpenAICompatibleEmbedder
 from .redaction import describe_error
 
@@ -78,6 +80,13 @@ def quote_sql(value: str) -> str:
     return "'" + str(value).replace("'", "''") + "'"
 
 
+def user_visibility_clause(user_id: str = "") -> str:
+    """SQL clause for rows visible to ``user_id``; empty means no user filter."""
+    if not user_id:
+        return ""
+    return f"(user_id = {quote_sql(user_id)} OR user_id = '')"
+
+
 def build_filter(
     *,
     workspace: str = "",
@@ -91,10 +100,14 @@ def build_filter(
     if workspace:
         clauses.append(f"agent_workspace = {quote_sql(workspace)}")
     if user_id:
-        clauses.append(f"(user_id = {quote_sql(user_id)} OR user_id = '')")
+        clauses.append(user_visibility_clause(user_id))
     if category:
         clauses.append(f"category = {quote_sql(category)}")
     return " AND ".join(clauses)
+
+
+def _and(*clauses: str) -> str:
+    return " AND ".join(c for c in clauses if c)
 
 
 class LanceDBStore:
@@ -117,6 +130,9 @@ class LanceDBStore:
         self._queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=256)
         self._worker: threading.Thread | None = None
         self._closed = threading.Event()
+        # Guards _closed and _worker_exited against enqueue, shutdown and restart.
+        self._worker_lock = threading.Lock()
+        self._worker_exited = True
         self._maintenance_enabled = bool(maintenance_enabled)
         self._optimize_every = max(0, int(optimize_every_commits))
         self._cleanup_older_than = (
@@ -216,37 +232,43 @@ class LanceDBStore:
 
     def start_worker(self) -> None:
         self.open()
-        if self._worker and self._worker.is_alive():
-            return
-        self._closed.clear()
-        self._worker = threading.Thread(target=self._worker_loop, daemon=True, name="lancedb-writer")
-        self._worker.start()
+        with self._worker_lock:
+            self._closed.clear()
+            if not self._worker_exited and self._worker and self._worker.is_alive():
+                return  # running, or closing and now resumed
+            self._worker_exited = False
+            self._worker = spawn_context_thread(self._worker_loop, name="lancedb-writer", daemon=True)
+            self._worker.start()
 
     def enqueue(self, row: dict[str, Any]) -> None:
-        try:
-            self._queue.put_nowait(row)
-        except queue.Full:
-            logger.warning("lancedb writer queue full; dropping memory row")
+        with self._worker_lock:
+            if self._closed.is_set():
+                logger.warning("lancedb writer is shut down; dropping memory row %s", row.get("id") or "?")
+                return
+            try:
+                self._queue.put_nowait(row)
+            except queue.Full:
+                logger.warning("lancedb writer queue full; dropping memory row")
 
     def _worker_loop(self) -> None:
         batch: list[dict[str, Any]] = []
-        while not self._closed.is_set():
+        while True:
             try:
                 item = self._queue.get(timeout=0.25)
             except queue.Empty:
                 item = None
-            if item is None:
-                if batch:
-                    self._add_queued_rows(batch)
-                    batch = []
-                if self._closed.is_set():
-                    return
-                continue
-            batch.append(item)
-            self._queue.task_done()
-            if len(batch) >= 16:
+            if item is not None:
+                batch.append(item)
+                self._queue.task_done()
+            if batch and (item is None or len(batch) >= 16):
                 self._add_queued_rows(batch)
                 batch = []
+            if item is None:
+                with self._worker_lock:
+                    # Closed admits no new rows, so an empty queue here is final.
+                    if self._closed.is_set() and self._queue.empty():
+                        self._worker_exited = True
+                        return
 
     def _add_queued_rows(self, rows: list[dict[str, Any]]) -> None:
         """Write a queued batch without letting one failure kill the writer.
@@ -267,13 +289,18 @@ class LanceDBStore:
             )
 
     def shutdown(self, timeout: float = 5.0) -> None:
-        if self._worker and self._worker.is_alive():
+        with self._worker_lock:
             self._closed.set()
+        if self._worker and self._worker.is_alive():
             try:
                 self._queue.put_nowait(None)
             except queue.Full:
                 pass
             self._worker.join(timeout=timeout)
+            if self._worker.is_alive():
+                # The writer still owns the queue and keeps draining it.
+                logger.warning("lancedb writer still alive %.1fs after shutdown; queued rows may be unwritten", timeout)
+                return
         leftovers = []
         while True:
             try:
@@ -324,8 +351,8 @@ class LanceDBStore:
         # — the next write that crosses the threshold will pick it up.
         if not self._optimize_lock.acquire(blocking=False):
             return
-        thread = threading.Thread(
-            target=self._run_optimize,
+        thread = spawn_context_thread(
+            self._run_optimize,
             args=(current,),
             daemon=True,
             name="lancedb-optimize",
@@ -383,37 +410,41 @@ class LanceDBStore:
             prepared.append(item)
         return prepared
 
-    def get_by_id(self, memory_id: str) -> Optional[dict[str, Any]]:
+    def get_by_id(self, memory_id: str, *, user_id: str = "") -> Optional[dict[str, Any]]:
         if not memory_id:
             return None
         rows = (
             self.table.search()
-            .where(f"id = {quote_sql(memory_id)}")
+            .where(_and(f"id = {quote_sql(memory_id)}", user_visibility_clause(user_id)))
             .select(RESULT_COLUMNS)
             .limit(1)
             .to_list()
         )
         return rows[0] if rows else None
 
-    def get_by_ids(self, ids: Iterable[str]) -> list[dict[str, Any]]:
+    def get_by_ids(self, ids: Iterable[str], *, user_id: str = "") -> list[dict[str, Any]]:
         clean = [str(v) for v in ids if v]
         if not clean:
             return []
         values = ", ".join(quote_sql(v) for v in clean)
         return (
             self.table.search()
-            .where(f"id IN ({values})")
+            .where(_and(f"id IN ({values})", user_visibility_clause(user_id)))
             .select(RESULT_COLUMNS)
             .limit(len(clean))
             .to_list()
         )
 
-    def find_by_hash(self, digest: str, *, workspace: str = "", kind: str = "fact") -> Optional[dict[str, Any]]:
+    def find_by_hash(
+        self, digest: str, *, workspace: str = "", kind: str = "fact", user_id: str = ""
+    ) -> Optional[dict[str, Any]]:
         clauses = [f"content_hash = {quote_sql(digest)}"]
         if workspace:
             clauses.append(f"agent_workspace = {quote_sql(workspace)}")
         if kind:
             clauses.append(f"kind = {quote_sql(kind)}")
+        if user_id:
+            clauses.append(user_visibility_clause(user_id))
         rows = (
             self.table.search()
             .where(" AND ".join(clauses))
@@ -423,6 +454,6 @@ class LanceDBStore:
         )
         return rows[0] if rows else None
 
-    def delete_by_id(self, memory_id: str) -> None:
-        self.table.delete(f"id = {quote_sql(memory_id)}")
+    def delete_by_id(self, memory_id: str, *, user_id: str = "") -> None:
+        self.table.delete(_and(f"id = {quote_sql(memory_id)}", user_visibility_clause(user_id)))
         self._maybe_optimize()

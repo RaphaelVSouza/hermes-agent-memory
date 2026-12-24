@@ -5,7 +5,7 @@ import logging
 import threading
 from typing import Any, Dict, List
 
-from agent.memory_provider import MemoryProvider
+from agent.memory_provider import MemoryProvider, spawn_context_thread
 
 from . import providers
 from .config import DEFAULTS, load_config, save_plugin_config
@@ -48,6 +48,7 @@ class LanceDBMemoryProvider(MemoryProvider):
         self._tool_dispatcher = LanceDBToolDispatcher(self)
         self._prefetch_result = ""
         self._prefetch_lock = threading.Lock()
+        self._prefetch_epoch = 0  # bumped when a pending result no longer applies
         self._prefetch_thread: threading.Thread | None = None
 
     @property
@@ -132,6 +133,13 @@ class LanceDBMemoryProvider(MemoryProvider):
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         if not query or not self._initialized:
             return
+        with self._prefetch_lock:
+            epoch = self._prefetch_epoch
+
+        def _publish(text: str) -> None:
+            with self._prefetch_lock:
+                if epoch == self._prefetch_epoch:
+                    self._prefetch_result = text
 
         def _run() -> None:
             try:
@@ -145,14 +153,12 @@ class LanceDBMemoryProvider(MemoryProvider):
                     rows = self.recall(query, mode="hybrid", kind="turn", limit=3)
                 formatted = format_prefetch(rows)
                 if formatted:
-                    with self._prefetch_lock:
-                        self._prefetch_result = formatted
+                    _publish(formatted)
             except Exception as exc:
                 logger.warning("lancedb prefetch failed: %s", describe_error(exc))
-                with self._prefetch_lock:
-                    self._prefetch_result = "## LanceDB Memory\nMemory recall failed; memory is unavailable."
+                _publish("## LanceDB Memory\nMemory recall failed; memory is unavailable.")
 
-        self._prefetch_thread = threading.Thread(target=_run, daemon=True, name="lancedb-prefetch")
+        self._prefetch_thread = spawn_context_thread(_run, name="lancedb-prefetch", daemon=True)
         self._prefetch_thread.start()
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "") -> None:
@@ -179,6 +185,7 @@ class LanceDBMemoryProvider(MemoryProvider):
         **kwargs,
     ) -> None:
         self._session_id = new_session_id
+        scope = (self._user_id, self._agent_workspace)
         if reset:
             self._message_index = 0
         if kwargs.get("agent_workspace") is not None:
@@ -187,6 +194,10 @@ class LanceDBMemoryProvider(MemoryProvider):
             self._agent_identity = str(kwargs.get("agent_identity") or "")
         if kwargs.get("user_id") is not None:
             self._user_id = str(kwargs.get("user_id") or "")
+        if reset or scope != (self._user_id, self._agent_workspace):
+            with self._prefetch_lock:
+                self._prefetch_epoch += 1
+                self._prefetch_result = ""
 
     def on_memory_write(
         self,
@@ -206,7 +217,9 @@ class LanceDBMemoryProvider(MemoryProvider):
             provenance_turn_ids=[],
             source="memory_write_mirror",
         )
-        if self.store.find_by_hash(row["content_hash"], workspace=self._agent_workspace, kind="fact"):
+        if self.store.find_by_hash(
+            row["content_hash"], workspace=self._agent_workspace, kind="fact", user_id=self._user_id
+        ):
             return
         self.store.enqueue(row)
 
@@ -433,7 +446,9 @@ class LanceDBMemoryProvider(MemoryProvider):
                 provenance_turn_ids=provenance_ids,
                 source=source,
             )
-            if self.store.find_by_hash(row["content_hash"], workspace=self._agent_workspace, kind="fact"):
+            if self.store.find_by_hash(
+                row["content_hash"], workspace=self._agent_workspace, kind="fact", user_id=self._user_id
+            ):
                 continue
             self.store.add_row(row)
             inserted.append(row)

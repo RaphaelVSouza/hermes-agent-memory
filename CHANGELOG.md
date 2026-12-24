@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format is based on
 
 Changes in the local working tree, not a released version:
 
+- Write rows still queued when the provider shuts down, and warn about rows that arrive later or a writer that does not finish in time.
+- Drop a pending prefetch when the user, workspace, or conversation changes, so it cannot reach another user.
+- Run the prefetch, writer, and compaction threads in the host context, so they keep the active profile.
+- Apply the recall visibility rule (own and shared rows) to read, delete, provenance, and dedupe by ID or hash.
+
 - Select the embedding endpoint from Hermes providers: (Desktop panel, setup wizard, hermes lancedb-memory embedding). post_setup no longer resets embedding settings.
 
 - Relax OpenAI, requests, and botocore dependency floors while limiting upgrades to their current major versions, improving compatibility with Hermes dependency pins.
