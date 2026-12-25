@@ -14,12 +14,14 @@ dependencies = [
     "openai>=2.24.0,<3",
     "requests>=2.33.0,<3",
     "botocore>=1.42.97,<2",
+    "tzdata>=2026.6 ; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
+    "ruamel-yaml>=0.19.1",
     "ruff>=0.6",
 ]
 
