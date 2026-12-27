@@ -1,6 +1,7 @@
 """LanceDB-backed Hermes MemoryProvider implementation."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from typing import Any, Dict, List
@@ -10,7 +11,7 @@ from agent.memory_provider import MemoryProvider, spawn_context_thread
 from . import providers
 from .config import DEFAULTS, _deep_merge, load_config, save_plugin_config
 from .embeddings import OpenAICompatibleEmbedder, embedder_from_config
-from .extraction import extract
+from .extraction import ExtractionFailure, extract, format_messages_with_indexes
 from .picker import pick
 from .redaction import Redactor, describe_error
 from .retrieval import format_prefetch
@@ -50,6 +51,8 @@ class LanceDBMemoryProvider(MemoryProvider):
         self._prefetch_lock = threading.Lock()
         self._prefetch_epoch = 0  # bumped when a pending result no longer applies
         self._prefetch_thread: threading.Thread | None = None
+        self._extraction_lock = threading.Lock()
+        self._pre_compress_fingerprint = None
 
     @property
     def name(self) -> str:
@@ -184,16 +187,18 @@ class LanceDBMemoryProvider(MemoryProvider):
         reset: bool = False,
         **kwargs,
     ) -> None:
-        self._session_id = new_session_id
-        scope = (self._user_id, self._agent_workspace)
-        if reset:
-            self._message_index = 0
-        if kwargs.get("agent_workspace") is not None:
-            self._agent_workspace = str(kwargs.get("agent_workspace") or "")
-        if kwargs.get("agent_identity") is not None:
-            self._agent_identity = str(kwargs.get("agent_identity") or "")
-        if kwargs.get("user_id") is not None:
-            self._user_id = str(kwargs.get("user_id") or "")
+        with self._extraction_lock:
+            self._pre_compress_fingerprint = None
+            self._session_id = new_session_id
+            scope = (self._user_id, self._agent_workspace)
+            if reset:
+                self._message_index = 0
+            if kwargs.get("agent_workspace") is not None:
+                self._agent_workspace = str(kwargs.get("agent_workspace") or "")
+            if kwargs.get("agent_identity") is not None:
+                self._agent_identity = str(kwargs.get("agent_identity") or "")
+            if kwargs.get("user_id") is not None:
+                self._user_id = str(kwargs.get("user_id") or "")
         if reset or scope != (self._user_id, self._agent_workspace):
             with self._prefetch_lock:
                 self._prefetch_epoch += 1
@@ -223,8 +228,19 @@ class LanceDBMemoryProvider(MemoryProvider):
             return
         self.store.enqueue(row)
 
+    def _extraction_fingerprint(self, messages: List[Dict[str, Any]]) -> bytes:
+        redacted = self._redactor.redact_messages(messages)
+        transcript = format_messages_with_indexes(redacted)
+        scope = (self._session_id, self._user_id, self._agent_workspace, self._agent_identity)
+        return hashlib.sha256(repr((scope, transcript)).encode("utf-8")).digest()
+
     def on_pre_compress(self, messages: List[Dict[str, Any]]) -> str:
-        inserted = self._extract_and_store(messages, source="pre_compress")
+        with self._extraction_lock:
+            self._pre_compress_fingerprint = None
+            fingerprint = self._extraction_fingerprint(messages)
+            inserted = self._extract_and_store(messages, source="pre_compress")
+            if not isinstance(inserted, ExtractionFailure):
+                self._pre_compress_fingerprint = fingerprint
         if not inserted:
             return ""
         lines = ["LanceDB extracted durable facts before compression:"]
@@ -233,7 +249,13 @@ class LanceDBMemoryProvider(MemoryProvider):
         return "\n".join(lines)
 
     def on_session_end(self, messages: List[Dict[str, Any]]) -> None:
-        self._extract_and_store(messages, source="session_end")
+        with self._extraction_lock:
+            fingerprint = self._extraction_fingerprint(messages)
+            previous = self._pre_compress_fingerprint
+            self._pre_compress_fingerprint = None
+            if previous == fingerprint:
+                return
+            self._extract_and_store(messages, source="session_end")
 
     def shutdown(self) -> None:
         if self._prefetch_thread and self._prefetch_thread.is_alive():
@@ -436,6 +458,8 @@ class LanceDBMemoryProvider(MemoryProvider):
         # derived from the same redacted text the turn rows were stored with.
         messages = self._redactor.redact_messages(messages)
         facts = extract(messages, self._context())
+        if isinstance(facts, ExtractionFailure):
+            return facts
         inserted = []
         for fact in facts:
             provenance_ids = self._evidence_to_turn_ids(messages, fact.get("evidence") or [])

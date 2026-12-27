@@ -23,6 +23,10 @@ EXTRACTION_INSTRUCTIONS = "Extract durable memories from the transcript below as
 VALID_CATEGORIES = {"preference", "entity", "event", "case", "pattern", "general"}
 
 
+class ExtractionFailure(list):
+    """An extraction failed; callers may retry without confusing it with no facts."""
+
+
 def format_messages_with_indexes(messages: List[Dict[str, Any]]) -> str:
     lines = []
     for idx, message in enumerate(messages):
@@ -57,7 +61,7 @@ def extract(messages: List[Dict[str, Any]], context: Dict[str, Any] | None = Non
         )
     except Exception as exc:
         logger.warning("lancedb extraction call failed: %s", describe_error(exc))
-        return []
+        return ExtractionFailure()
 
     payload = getattr(result, "parsed", None)
     if not isinstance(payload, dict):
@@ -65,18 +69,18 @@ def extract(messages: List[Dict[str, Any]], context: Dict[str, Any] | None = Non
             "lancedb extraction returned a non-object payload (%s); no facts extracted",
             type(payload).__name__,
         )
-        return []
+        return ExtractionFailure()
 
     if "facts" not in payload:
         logger.warning("lancedb extraction payload has no 'facts' key; no facts extracted")
-        return []
+        return ExtractionFailure()
     facts = payload["facts"]
     if not isinstance(facts, list):
         logger.warning(
             "lancedb extraction 'facts' is %s, expected a list; no facts extracted",
             type(facts).__name__,
         )
-        return []
+        return ExtractionFailure()
     cleaned = []
     for fact in facts:
         if not isinstance(fact, dict):
