@@ -380,6 +380,10 @@ class LanceDBStore:
     def _prepare_rows(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         texts = [str(row.get("content") or "") for row in rows]
         vectors = self.embedder.embed(texts)
+        if len(vectors) != len(rows):
+            raise RuntimeError(
+                f"embedding count mismatch: expected {len(rows)}, got {len(vectors)}"
+            )
         prepared = []
         for row, vector in zip(rows, vectors):
             item = dict(row)

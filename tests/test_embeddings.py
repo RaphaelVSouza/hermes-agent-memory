@@ -4,6 +4,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 
 def _load_embeddings_module():
     root = Path(__file__).resolve().parents[1]
@@ -146,3 +148,29 @@ def test_client_uses_configured_base_url_and_key(monkeypatch):
     client = e.client  # constructs the real OpenAI-compatible client
     assert client.api_key == "test-key-123"
     assert str(client.base_url).rstrip("/") == "http://localhost:11434/v1"
+
+
+@pytest.mark.parametrize("max_batch", [-1, 0])
+def test_nonpositive_max_batch_is_rejected(max_batch):
+    with pytest.raises(ValueError, match="max_batch must be a positive integer"):
+        emb_mod.OpenAICompatibleEmbedder("m", max_batch=max_batch)
+
+
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_embedding_response_count_is_checked_per_batch(offset):
+    e = emb_mod.OpenAICompatibleEmbedder("m", max_batch=2)
+    e._client = _FakeClient()
+    create = e._client.embeddings.create
+
+    def mismatched(**kwargs):
+        response = create(**kwargs)
+        if len(e._client.embeddings.batches) == 2:
+            if offset < 0:
+                response.data.pop()
+            else:
+                response.data.append(response.data[0])
+        return response
+
+    e._client.embeddings.create = mismatched
+    with pytest.raises(RuntimeError, match="embedding response count mismatch"):
+        e.embed(["a", "b", "c", "d"])

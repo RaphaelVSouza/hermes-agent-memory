@@ -108,3 +108,23 @@ def test_writer_thread_survives_a_failed_batch(tmp_path):
     assert wait_for(lambda: store.get_by_id("b"))
     assert store._worker.is_alive()
     store.shutdown()
+
+
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_embedding_count_mismatch_never_writes_partial_rows(tmp_path, offset):
+    store = _mod("store").LanceDBStore(tmp_path, FakeEmbedder())
+    embed = store.embedder.embed
+
+    def mismatched(texts):
+        vectors = embed(texts)
+        return vectors[:-1] if offset < 0 else vectors + vectors[:1]
+
+    store.embedder.embed = mismatched
+    rows = [
+        {"id": "fact_1", "kind": "fact", "content": "first"},
+        {"id": "fact_2", "kind": "fact", "content": "second"},
+    ]
+    with pytest.raises(RuntimeError, match="embedding count mismatch"):
+        store.add_rows(rows)
+    assert store.get_by_id("fact_1") is None
+    assert store.get_by_id("fact_2") is None

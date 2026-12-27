@@ -76,7 +76,9 @@ class OpenAICompatibleEmbedder:
         self.base_url = base_url or None
         self.api_key_env = api_key_env or DEFAULT_API_KEY_ENV
         self._dimensions = dimensions
-        self.max_batch = int(max_batch) if max_batch else _MAX_BATCH
+        self.max_batch = int(max_batch) if max_batch is not None else _MAX_BATCH
+        if self.max_batch < 1:
+            raise ValueError("max_batch must be a positive integer")
         # Known offline; falls back to a one-shot probe for unknown models.
         self._dim: int | None = dimensions or _KNOWN_DIMS.get(self.model_name)
         # Resolved here, inside the caller's profile scope: the client may be
@@ -144,6 +146,10 @@ class OpenAICompatibleEmbedder:
             if self._dimensions is not None:
                 kwargs["dimensions"] = self._dimensions
             response = self.client.embeddings.create(**kwargs)
+            if len(response.data) != len(batch):
+                raise RuntimeError(
+                    f"embedding response count mismatch: expected {len(batch)}, got {len(response.data)}"
+                )
             for item in response.data:
                 out.append([float(x) for x in item.embedding])
         return out
